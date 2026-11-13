@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type Session } from '@supabase/supabase-js';
+import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 import { SUPABASE_KEY, SUPABASE_URL } from './config';
@@ -17,6 +18,14 @@ type Ctx = {
   signIn: (email: string, password: string) => Promise<string | null>;
   signUp: (email: string, password: string) => Promise<string | null>;
   signOut: () => Promise<void>;
+  /** Skickar ett mejl med en länk för att välja nytt lösenord. */
+  resetPassword: (email: string) => Promise<string | null>;
+  /** Byter lösenord för den som är inloggad. */
+  changePassword: (password: string) => Promise<string | null>;
+  /** Man kom in via länken i mejlet och ska välja nytt lösenord. */
+  recovery: boolean;
+  /** Länken i mejlet fungerade inte (t.ex. för gammal). */
+  recoveryError: string | null;
 };
 
 const SyncCtx = createContext<Ctx | null>(null);
@@ -26,6 +35,8 @@ const svError = (msg: string) => {
   if (/already registered|already exists/i.test(msg)) return 'Det finns redan ett konto med den e-posten – logga in i stället.';
   if (/at least 6|password should/i.test(msg)) return 'Lösenordet måste vara minst 6 tecken.';
   if (/invalid.*email|email.*invalid/i.test(msg)) return 'Kontrollera e-postadressen.';
+  if (/rate limit|only request this after/i.test(msg)) return 'För många mejl har skickats just nu – vänta en stund och försök igen.';
+  if (/different from the old/i.test(msg)) return 'Välj ett annat lösenord än det gamla.';
   if (/fetch|network/i.test(msg)) return 'Ingen kontakt med servern – kontrollera täckningen.';
   return msg;
 };
@@ -40,6 +51,31 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const pulled = useRef(false);
   /** Vem som är inloggad just nu – svar som kommer efter utloggning/byte ignoreras. */
   const activeUser = useRef<string | null>(null);
+
+  const [recovery, setRecovery] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+
+  // Länken i mejlet "nytt lösenord" öppnar appen med en engångsnyckel efter # i adressen.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !window.location.hash.includes('=')) return;
+    const p = new URLSearchParams(window.location.hash.slice(1));
+    const isRecovery = p.get('type') === 'recovery';
+    const failed = p.get('error_code') || p.get('error');
+    if (!isRecovery && !failed) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    const open = () => setTimeout(() => router.push('/account'), 300);
+    if (failed) {
+      setRecoveryError('Länken fungerar inte längre – den gäller en timme och bara en gång. Be om en ny.');
+      return void open();
+    }
+    const access_token = p.get('access_token'), refresh_token = p.get('refresh_token');
+    if (!access_token || !refresh_token) return;
+    supabase.auth.setSession({ access_token, refresh_token }).then(({ error }) => {
+      if (error) setRecoveryError('Länken fungerar inte längre – be om en ny.');
+      else setRecovery(true);
+      open();
+    });
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -107,6 +143,18 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     if (data.user && data.user.identities?.length === 0) return svError('already registered');
     return null;
   };
+  const resetPassword = async (email: string) => {
+    // Länken ska leda tillbaka till den adress appen körs på (GitHub-sidan eller den egna servern).
+    const redirectTo = Platform.OS === 'web' ? window.location.origin + (window.location.pathname.startsWith('/MXEX') ? '/MXEX/' : '/') : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+    return error ? svError(error.message) : null;
+  };
+  const changePassword = async (password: string) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) return svError(error.message);
+    setRecovery(false);
+    return null;
+  };
   const signOut = async () => {
     // Ladda upp sista ändringarna innan vi tömmer telefonen.
     if (userId && state.updatedAt > pushedAt.current) await push(stateRef.current, userId);
@@ -117,7 +165,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     replace(emptyState);
   };
 
-  return <SyncCtx.Provider value={{ session, status: userId ? status : 'av', signIn, signUp, signOut }}>{children}</SyncCtx.Provider>;
+  return <SyncCtx.Provider value={{ session, status: userId ? status : 'av', signIn, signUp, signOut, resetPassword, changePassword, recovery, recoveryError }}>{children}</SyncCtx.Provider>;
 }
 
 export function useSync() {
