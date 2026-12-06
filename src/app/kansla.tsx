@@ -52,14 +52,14 @@ const CLICKS: { name: string; what: string; harder: string; softer: string }[] =
   {
     name: 'Stöt: lågfartskomp (LS, skruvmejsel)',
     what: 'Långsamma rörelser – när du gasar, bromsar, flyttar vikten och i mjuka vågor.',
-    harder: 'Hårdare: bakänden sätter sig mindre vid gas, fronten pekar mer in i kurvan, högre läge.',
-    softer: 'Mjukare: mer grepp på hårt och halt underlag, följer marken bättre.',
+    harder: 'bakänden sätter sig mindre vid gas, fronten pekar mer in i kurvan, högre läge.',
+    softer: 'mer grepp på hårt och halt underlag, följer marken bättre.',
   },
   {
     name: 'Stöt: höghastighetskomp (HS, nyckel, ofta ¼-varv)',
     what: 'Snabba slag – landningar, skarpa kanter, stenar och djupa hål i fart.',
-    harder: 'Hårdare: bottnar mindre på stora landningar.',
-    softer: 'Mjukare: tar skarpa kanter och stenar snällare.',
+    harder: 'bottnar mindre på stora landningar.',
+    softer: 'tar skarpa kanter och stenar snällare.',
   },
 ];
 
