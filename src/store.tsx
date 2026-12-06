@@ -27,6 +27,12 @@ export type Bike = {
   /** Fabrikens standardklick (klick ut från helt stängd) från instruktionsboken. */
   stock: Clickers;
   hours: number;
+  /** Mätarställning i km (valfritt – för hojar som körs på väg/i skog). */
+  km?: number;
+  /** När timmar/km senast uppdaterades (ms) – för påminnelsen. */
+  hoursAt?: number;
+  /** Litet foto (JPEG som data-URL, ca 15 kB). */
+  photo?: string;
   /** Starttid (ms) för pågående körning – timmarna läggs till när den stoppas. */
   rideStart?: number;
 };
@@ -64,17 +70,30 @@ export type Service = {
   what?: string;
   intervalH?: number;
   months?: number;
+  /** Intervall i km (valfritt). */
+  intervalKm?: number;
   once?: boolean;
   done?: boolean;
-  src?: Src;
+  src?: Src | 'egen' | 'manual' | 'delad';
   lastH: number;
+  lastKm?: number;
   lastDate?: number;
 };
 
-export type ServiceLog = { id: string; bikeId: string; name: string; date: number; hours: number; note?: string };
+export type ServiceLog = { id: string; bikeId: string; name: string; date: number; hours: number; km?: number; note?: string };
+
+export type Settings = {
+  /** Visa avstånd i km eller engelska miles. */
+  unit: 'km' | 'mi';
+  /** Påminnelser i telefonen när service närmar sig. */
+  notify?: boolean;
+  /** Senaste dag (YYYY-MM-DD) en påminnelse visades. */
+  notifiedDay?: string;
+};
 
 export type State = {
   rider: Rider & { name: string };
+  settings: Settings;
   bikes: Bike[];
   activeBikeId?: string;
   maps: EngineMap[];
@@ -91,6 +110,7 @@ const KEY = 'mxex:v1';
 
 const initial: State = {
   rider: { name: '', weightKg: 80, skill: 'motionär', discipline: 'motocross' },
+  settings: { unit: 'km' },
   bikes: [],
   maps: [],
   logs: [],
@@ -150,7 +170,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const saved = JSON.parse(raw);
           // Nivån "van" heter numera "avancerad".
           if (saved.rider?.skill === 'van') saved.rider.skill = 'avancerad';
-          setState({ ...initial, ...saved, deleted: saved.deleted ?? [], updatedAt: saved.updatedAt ?? 0 });
+          setState({ ...initial, ...saved, settings: { ...initial.settings, ...saved.settings }, deleted: saved.deleted ?? [], updatedAt: saved.updatedAt ?? 0 });
         }
       })
       .finally(() => {
@@ -195,7 +215,7 @@ export function useActiveBike(): Bike | undefined {
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /** Serviceposter från tillverkarens schema för en cykel. */
-export function servicesFor(bike: Pick<Bike, 'id' | 'modelId' | 'year' | 'hours'>): Service[] {
+export function servicesFor(bike: Pick<Bike, 'id' | 'modelId' | 'year' | 'hours' | 'km'>): Service[] {
   const m = findModel(bike.modelId);
   if (!m) return [];
   return serviceTemplate(m, bike.year).items.filter((it) => !(it.once && bike.hours >= (it.intervalH ?? 0))).map((it) => ({
@@ -210,21 +230,40 @@ export function servicesFor(bike: Pick<Bike, 'id' | 'modelId' | 'year' | 'hours'
     src: it.src,
     // Vanlig service antas nyss gjord. Större service vet vi inte – då frågar appen när intervallet passerats.
     lastH: isFrequent(it) ? bike.hours : 0,
+    lastKm: bike.km,
     lastDate: Date.now(),
   }));
 }
 
-export type Due = { left?: number; daysLeft?: number; level: 'over' | 'soon' | 'ok' | 'done' };
+export type Due = { left?: number; kmLeft?: number; daysLeft?: number; level: 'over' | 'soon' | 'ok' | 'done' };
 
-/** Hur nära en servicepost är (timmar och/eller månader – det som kommer först). */
-export function dueOf(x: Service, hours: number, now = Date.now()): Due {
+/** Hur nära en servicepost är (timmar, km och/eller månader – det som kommer först). */
+export function dueOf(x: Service, hours: number, now = Date.now(), km?: number): Due {
   if (x.once && x.done) return { level: 'done' };
   const left = x.intervalH != null ? (x.once ? x.intervalH - hours : x.intervalH - (hours - x.lastH)) : undefined;
+  const kmLeft = x.intervalKm != null && km != null ? x.intervalKm - (km - (x.lastKm ?? 0)) : undefined;
   const daysLeft = x.months != null ? Math.round(((x.lastDate ?? now) + x.months * 30.44 * 864e5 - now) / 864e5) : undefined;
-  const over = (left != null && left <= 0) || (daysLeft != null && daysLeft <= 0);
-  const soon = (left != null && x.intervalH != null && left <= Math.max(1, x.intervalH * 0.2)) || (daysLeft != null && daysLeft <= 30);
-  return { left, daysLeft, level: over ? 'over' : soon ? 'soon' : 'ok' };
+  const over = (left != null && left <= 0) || (kmLeft != null && kmLeft <= 0) || (daysLeft != null && daysLeft <= 0);
+  const soon =
+    (left != null && x.intervalH != null && left <= Math.max(1, x.intervalH * 0.2)) ||
+    (kmLeft != null && x.intervalKm != null && kmLeft <= x.intervalKm * 0.15) ||
+    (daysLeft != null && daysLeft <= 30);
+  return { left, kmLeft, daysLeft, level: over ? 'over' : soon ? 'soon' : 'ok' };
 }
+
+/** Servicestatus för en hel cykel. */
+export function bikeDue(state: State, bike: Bike) {
+  const levels = state.services.filter((x) => x.bikeId === bike.id).map((x) => dueOf(x, bike.hours, Date.now(), bike.km).level);
+  return { over: levels.filter((l) => l === 'over').length, soon: levels.filter((l) => l === 'soon').length };
+}
+
+/** Dagar sedan timmarna/km senast uppdaterades. */
+export const daysSinceUpdate = (b: Bike) => (b.hoursAt ? Math.floor((Date.now() - b.hoursAt) / 864e5) : undefined);
+
+export const KM_PER_MI = 1.609344;
+/** Avstånd i användarens enhet. */
+export const dist = (km: number, unit: 'km' | 'mi') => Math.round(unit === 'mi' ? km / KM_PER_MI : km);
+export const toKm = (v: number, unit: 'km' | 'mi') => (unit === 'mi' ? v * KM_PER_MI : v);
 
 /** Tomt utgångsläge (t.ex. efter utloggning). */
 export const emptyState: State = initial;

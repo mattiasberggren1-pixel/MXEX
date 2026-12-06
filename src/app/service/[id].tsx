@@ -1,10 +1,12 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
-import { Btn, C, Card, Field, Row, Screen, T, num, str } from '../../components/ui';
+import { router } from 'expo-router';
+import { Alert, Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Btn, C, Card, Field, Row, Screen, T, num, str, s as ui } from '../../components/ui';
 import { findModel } from '../../data/bikes';
 import { isFrequent, oilFor, partsLink, serviceTemplate } from '../../data/service';
-import { dueOf, servicesFor, uid, useStore, type Bike, type Service } from '../../store';
+import { dist, dueOf, servicesFor, toKm, uid, useStore, type Bike, type Service } from '../../store';
+import { askNotify, canNotify, downloadText, notifyAllowed, toCsv } from '../../logic/web';
 
 const OIL_KEYS = ['oil', 'oilfilter', 'gearoil'];
 const h1 = (n: number) => str(Math.round(n * 10) / 10);
@@ -18,6 +20,12 @@ export default function ServiceScreen() {
   const [showLog, setShowLog] = useState(false);
   const [edit, setEdit] = useState(false);
   const [now, setNow] = useState(0);
+  /** Valda poster när man bockar av flera samtidigt (null = vanligt läge). */
+  const [sel, setSel] = useState<string[] | null>(null);
+  const [note, setNote] = useState('');
+  const [kmDraft, setKmDraft] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState<{ name: string; h?: number; km?: number; months?: number }>({ name: '' });
 
   useEffect(() => {
     if (!bike?.rideStart) return;
@@ -35,7 +43,9 @@ export default function ServiceScreen() {
   const log = state.serviceLog.filter((x) => x.bikeId === bike.id);
 
   const setBike = (p: Partial<Bike>) => update((s) => ({ ...s, bikes: s.bikes.map((b) => (b.id === bike.id ? { ...b, ...p } : b)) }));
-  const setHours = (h: number) => setBike({ hours: Math.max(0, Math.round(h * 10) / 10) });
+  const setHours = (h: number) => setBike({ hours: Math.max(0, Math.round(h * 10) / 10), hoursAt: Date.now() });
+  const unit = state.settings.unit;
+  const km = bike.km;
   const setItem = (sid: string, p: Partial<Service>) => update((s) => ({ ...s, services: s.services.map((x) => (x.id === sid ? { ...x, ...p } : x)) }));
   const resetSchedule = () => update((s) => ({ ...s, services: [...s.services.filter((x) => x.bikeId !== bike.id), ...servicesFor(bike)] }));
 
@@ -43,7 +53,7 @@ export default function ServiceScreen() {
   const stopRide = () => {
     if (!bike.rideStart) return;
     const h = (Date.now() - bike.rideStart) / 3.6e6;
-    const add = () => setBike({ rideStart: undefined, hours: Math.round((bike.hours + h) * 10) / 10 });
+    const add = () => setBike({ rideStart: undefined, hours: Math.round((bike.hours + h) * 10) / 10, hoursAt: Date.now() });
     if (h <= 4) return add();
     // Glömd timer? Fråga innan orimligt många timmar läggs till.
     const msg = `Körningen blev ${h1(h)} h. Lägga till alla?`;
@@ -51,17 +61,50 @@ export default function ServiceScreen() {
     else Alert.alert('Lång körning', msg, [{ text: 'Nej', onPress: () => setBike({ rideStart: undefined }) }, { text: 'Ja', onPress: add }]);
   };
 
-  const markDone = (x: Service) => {
+  /** Markerar en eller flera poster som gjorda nu, med en gemensam anteckning. */
+  const markDone = (xs: Service[], text = '') => {
+    const ids = new Set(xs.map((x) => x.id));
+    const t = Date.now();
+    const n = text.trim() || undefined;
     update((s) => ({
       ...s,
-      services: s.services.map((y) => (y.id === x.id ? { ...y, lastH: bike.hours, lastDate: Date.now(), done: y.once ? true : y.done } : y)),
-      serviceLog: [{ id: uid(), bikeId: bike.id, name: x.name, date: Date.now(), hours: bike.hours }, ...s.serviceLog],
+      services: s.services.map((y) => (ids.has(y.id) ? { ...y, lastH: bike.hours, lastKm: km, lastDate: t, done: y.once ? true : y.done } : y)),
+      serviceLog: [...xs.map((x) => ({ id: uid(), bikeId: bike.id, name: x.name, date: t, hours: bike.hours, km, note: n })), ...s.serviceLog],
     }));
     setOpen(null);
+    setNote('');
+    setSel(null);
+  };
+  const toggleSel = (sid: string) => setSel((v) => (v ? (v.includes(sid) ? v.filter((i) => i !== sid) : [...v, sid]) : [sid]));
+
+  const addOwn = () => {
+    if (!draft.name.trim() || (!draft.h && !draft.km && !draft.months)) return;
+    update((s) => ({
+      ...s,
+      services: [...s.services, { id: uid(), bikeId: bike.id, name: draft.name.trim(), intervalH: draft.h, intervalKm: draft.km != null ? Math.round(toKm(draft.km, unit)) : undefined, months: draft.months, src: 'egen', lastH: bike.hours, lastKm: km, lastDate: Date.now() }],
+    }));
+    setDraft({ name: '' });
+    setAdding(false);
+  };
+  const removeItem = (sid: string) => update((s) => ({ ...s, services: s.services.filter((x) => x.id !== sid) }));
+
+  const exportCsv = () => {
+    const name = (bike.nickname || `${model.brand} ${model.name}`) + ` ${bike.year}`;
+    const rows = [['Datum', 'Hoj', 'Service', 'Motortimmar', `Mätare (${unit})`, 'Anteckning'], ...log.map((l) => [new Date(l.date).toLocaleDateString('sv-SE'), name, l.name, str(l.hours), l.km != null ? dist(l.km, unit) : '', l.note])];
+    downloadText(`servicehistorik-${name.replace(/[^a-zA-Z0-9åäöÅÄÖ]+/g, '-')}.csv`, toCsv(rows));
   };
 
-  const withDue = items.map((x) => ({ x, d: dueOf(x, bike.hours) })).filter((e) => e.d.level !== 'done');
-  const rank = (e: (typeof withDue)[number]) => Math.min(e.d.left ?? 1e9, e.d.daysLeft != null ? e.d.daysLeft / 7 : 1e9);
+  const setNotify = async (on: boolean) => {
+    if (on && !(await askNotify())) {
+      const msg = 'Telefonen tillåter inte påminnelser från MXEX. På iPhone: lägg först till MXEX på hemskärmen (Dela → Lägg till på hemskärmen) och öppna den därifrån. Annars: tillåt aviseringar för sidan i webbläsarens inställningar.';
+      if (Platform.OS === 'web') window.alert(msg);
+      return;
+    }
+    update((s) => ({ ...s, settings: { ...s.settings, notify: on, notifiedDay: undefined } }));
+  };
+
+  const withDue = items.map((x) => ({ x, d: dueOf(x, bike.hours, Date.now(), km) })).filter((e) => e.d.level !== 'done');
+  const rank = (e: (typeof withDue)[number]) => Math.min(e.d.left ?? 1e9, e.d.kmLeft != null ? e.d.kmLeft / 100 : 1e9, e.d.daysLeft != null ? e.d.daysLeft / 7 : 1e9);
   withDue.sort((a, b) => rank(a) - rank(b));
   const frequent = withDue.filter((e) => isFrequent(e.x));
   const big = withDue.filter((e) => !isFrequent(e.x));
@@ -74,24 +117,33 @@ export default function ServiceScreen() {
     const parts = partsLink(x.key, model, bike.year);
     const isOpen = open === x.id;
     const color = d.level === 'over' ? C.bad : d.level === 'soon' ? C.warn : C.good;
+    // Visa det mått som tar slut först.
+    const hR = d.left != null ? d.left / (x.intervalH || 1) : 9, kR = d.kmLeft != null ? d.kmLeft / (x.intervalKm || 1) : 9;
     const status =
-      d.left != null
+      d.kmLeft != null && kR < hR
+        ? d.kmLeft <= 0 ? `${dist(-d.kmLeft, unit)} ${unit} över` : `${dist(d.kmLeft, unit)} ${unit} kvar`
+        : d.left != null
         ? d.left <= 0 ? `${h1(-d.left)} h över` : `${h1(d.left)} h kvar`
         : d.daysLeft != null ? (d.daysLeft <= 0 ? 'Dags nu' : `om ${d.daysLeft} dagar`) : '';
+    const picked = sel?.includes(x.id);
     const frac = x.intervalH && d.left != null ? Math.min(1, Math.max(0, 1 - d.left / x.intervalH)) : 0;
     return (
-      <Pressable key={x.id} onPress={() => setOpen(isOpen ? null : x.id)} style={{ borderWidth: 1, borderColor: isOpen ? C.accent : C.line, borderRadius: 12, padding: 12, gap: 8 }}>
+      <Pressable key={x.id} onPress={() => (sel ? toggleSel(x.id) : setOpen(isOpen ? null : x.id))} style={{ borderWidth: 1, borderColor: picked ? C.good : isOpen ? C.accent : C.line, borderRadius: 12, padding: 12, gap: 8 }}>
         <Row>
           <View style={{ flex: 1 }}>
             <T bold>{x.name}</T>
             <T dim size={12}>
-              {[x.intervalH ? (x.once ? `vid ${h1(x.intervalH)} h` : `var ${h1(x.intervalH)}:e h`) : null, x.months ? `var ${x.months}:e mån` : null].filter(Boolean).join(' eller ')}
-              {x.src === 'praxis' ? ' · praxis' : x.src === 'tillverkare' ? ' · tillverkaren' : ''}
+              {[x.intervalH ? (x.once ? `vid ${h1(x.intervalH)} h` : `var ${h1(x.intervalH)}:e h`) : null, x.intervalKm ? `var ${dist(x.intervalKm, unit)}:e ${unit}` : null, x.months ? `var ${x.months}:e mån` : null].filter(Boolean).join(' eller ')}
+              {x.src === 'praxis' ? ' · praxis' : x.src === 'tillverkare' ? ' · tillverkaren' : x.src === 'egen' ? ' · egen' : x.src === 'manual' ? ' · instruktionsboken' : x.src === 'delad' ? ' · delat schema' : ''}
             </T>
           </View>
           <T bold color={color}>{status}</T>
-          {quick ? (
-            <Pressable onPress={() => markDone(x)} hitSlop={8} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: C.good, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? C.good : 'transparent' })}>
+          {sel ? (
+            <View style={{ width: 32, height: 32, borderRadius: 8, borderWidth: 2, borderColor: picked ? C.good : C.line, backgroundColor: picked ? C.good : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+              {picked ? <Text style={{ color: '#000', fontSize: 18, fontWeight: '900' }}>✓</Text> : null}
+            </View>
+          ) : quick ? (
+            <Pressable onPress={() => markDone([x])} hitSlop={8} style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: C.good, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? C.good : 'transparent' })}>
               <Text style={{ color: C.good, fontSize: 20, fontWeight: '900' }}>✓</Text>
             </Pressable>
           ) : null}
@@ -101,7 +153,7 @@ export default function ServiceScreen() {
             <View style={{ width: `${frac * 100}%`, height: 6, backgroundColor: color, borderRadius: 3 }} />
           </View>
         ) : null}
-        {isOpen ? (
+        {isOpen && !sel ? (
           <View style={{ gap: 8 }}>
             {x.what ? <T size={14}>{x.what}</T> : null}
             {OIL_KEYS.includes(x.key ?? '') || x.key?.startsWith('ktm-') ? (
@@ -111,13 +163,21 @@ export default function ServiceScreen() {
               </View>
             ) : null}
             {edit ? (
-              <Row>
-                <Field label="Intervall (h)" numeric value={str(x.intervalH)} onChange={(v) => setItem(x.id, { intervalH: num(v) })} />
-                <Field label="Senast vid (h)" numeric value={str(x.lastH)} onChange={(v) => setItem(x.id, { lastH: num(v) ?? 0 })} />
-              </Row>
+              <>
+                <Row>
+                  <Field label="Intervall (h)" numeric value={str(x.intervalH)} onChange={(v) => setItem(x.id, { intervalH: num(v) })} />
+                  <Field label="Senast vid (h)" numeric value={str(x.lastH)} onChange={(v) => setItem(x.id, { lastH: num(v) ?? 0 })} />
+                </Row>
+                <Row>
+                  <Field label={`Intervall (${unit})`} numeric value={x.intervalKm != null ? str(dist(x.intervalKm, unit)) : ''} onChange={(v) => { const n = num(v); setItem(x.id, { intervalKm: n == null ? undefined : Math.round(toKm(n, unit)), lastKm: x.lastKm ?? km }); }} />
+                  <Field label="Intervall (mån)" numeric value={str(x.months)} onChange={(v) => setItem(x.id, { months: num(v) })} />
+                </Row>
+                <Btn small kind="danger" title="Ta bort punkten" onPress={() => removeItem(x.id)} />
+              </>
             ) : null}
+            <TextInput value={note} onChangeText={setNote} placeholder="Anteckning (valfritt), t.ex. Motul 10W-50, nytt filter" placeholderTextColor="#5c6370" style={ui.input} />
             {parts ? <Btn small kind="ghost" title="🛒 Hitta delar på 24MX" onPress={() => Linking.openURL(parts)} /> : null}
-            <Pressable onPress={() => markDone(x)} style={({ pressed }) => ({ backgroundColor: C.good, borderRadius: 12, paddingVertical: 14, alignItems: 'center', opacity: pressed ? 0.7 : 1 })}>
+            <Pressable onPress={() => markDone([x], note)} style={({ pressed }) => ({ backgroundColor: C.good, borderRadius: 12, paddingVertical: 14, alignItems: 'center', opacity: pressed ? 0.7 : 1 })}>
               <Text style={{ color: '#000', fontWeight: '800', fontSize: 17 }}>✓ Klart nu</Text>
             </Pressable>
             {x.intervalH && !x.once ? <T dim size={12} style={{ textAlign: 'center' }}>Nästa gång vid {h1(bike.hours + x.intervalH)} h</T> : null}
@@ -151,6 +211,18 @@ export default function ServiceScreen() {
           </Pressable>
         )}
         <T dim size={12}>Tryck Starta när du kör ut och Stoppa när du är klar – tiden läggs på motortimmarna även om du stänger appen under tiden.</T>
+        {km != null ? (
+          <Row>
+            <View style={{ flex: 1 }}>
+              <T bold size={20}>{dist(km, unit)} {unit}</T>
+              <T dim size={12}>mätarställning</T>
+            </View>
+            <View style={{ width: 120 }}>
+              <Field label={`Ny ställning (${unit})`} numeric value={kmDraft} onChange={setKmDraft} />
+            </View>
+            <Btn small title="Spara" onPress={() => { const n = num(kmDraft); if (n != null) { setBike({ km: Math.round(toKm(n, unit)), hoursAt: Date.now() }); setKmDraft(''); } }} />
+          </Row>
+        ) : null}
       </Card>
 
       {legacy ? (
@@ -170,13 +242,24 @@ export default function ServiceScreen() {
                 <T size={15}>{x.name}</T>
                 <T dim size={12}>{x.intervalH ? `var ${h1(x.intervalH)}:e h` : `var ${x.months}:e mån`} · {x.lastH > 0 ? `senast vid ${h1(x.lastH)} h` : 'inte markerad'}</T>
               </Pressable>
-              <Btn small title="Gjort" onPress={() => markDone(x)} />
+              <Btn small title="Gjort" onPress={() => markDone([x])} />
             </Row>
           ))}
         </Card>
       ) : null}
 
-      <Card title="Service">
+      {sel ? (
+        <Card style={{ borderColor: C.good }}>
+          <T bold>Bocka av flera: tryck på allt du har gjort ({sel.length} valda)</T>
+          <TextInput value={note} onChangeText={setNote} placeholder="Gemensam anteckning (valfritt)" placeholderTextColor="#5c6370" style={ui.input} />
+          <Row>
+            <View style={{ flex: 1 }}><Btn title={`✓ Markera ${sel.length} som klara`} onPress={() => sel.length && markDone(items.filter((x) => sel.includes(x.id)), note)} /></View>
+            <Btn kind="ghost" title="Avbryt" onPress={() => { setSel(null); setNote(''); }} />
+          </Row>
+        </Card>
+      ) : null}
+
+      <Card title="Service" right={sel ? undefined : <Btn small kind="ghost" title="Bocka av flera" onPress={() => { setSel([]); setShowBig(true); setOpen(null); }} />}>
         {frequent.map((e) => row(e, true))}
         {frequent.length === 0 ? <T dim size={14}>Inga återkommande servicepunkter.</T> : null}
       </Card>
@@ -187,13 +270,16 @@ export default function ServiceScreen() {
         )}
       </Card>
 
-      <Card title="Servicelogg" right={log.length > 3 ? <Btn small kind="ghost" title={showLog ? 'Färre' : 'Alla'} onPress={() => setShowLog(!showLog)} /> : undefined}>
+      <Card title="Servicelogg" right={<Row>{log.length && Platform.OS === 'web' ? <Btn small kind="ghost" title="⬇ CSV" onPress={exportCsv} /> : null}{log.length > 3 ? <Btn small kind="ghost" title={showLog ? 'Färre' : 'Alla'} onPress={() => setShowLog(!showLog)} /> : null}</Row>}>
         {log.length === 0 ? <T dim size={14}>Det du markerar som klart hamnar här.</T> : null}
         {(showLog ? log : log.slice(0, 3)).map((l) => (
           <Row key={l.id}>
             <T dim size={13} style={{ width: 82 }}>{new Date(l.date).toLocaleDateString('sv-SE')}</T>
-            <T size={14} style={{ flex: 1 }}>{l.name}</T>
-            <T dim size={13}>{h1(l.hours)} h</T>
+            <View style={{ flex: 1 }}>
+              <T size={14}>{l.name}</T>
+              {l.note ? <T dim size={12}>{l.note}</T> : null}
+            </View>
+            <T dim size={13}>{h1(l.hours)} h{l.km != null ? `\n${dist(l.km, unit)} ${unit}` : ''}</T>
           </Row>
         ))}
       </Card>
@@ -203,9 +289,38 @@ export default function ServiceScreen() {
         <T dim size={12}>Tillverkarna skiljer inte på nybörjare och elit – intervallen gäller timmar oavsett nivå. Kör du mycket i sand, lera eller damm: luftfilter efter varje körning och olja oftare.</T>
         <Row wrap>
           <Btn small kind="ghost" title={edit ? 'Klar med ändringar' : 'Anpassa intervall'} onPress={() => setEdit(!edit)} />
+          <Btn small kind="ghost" title="+ Egen punkt" onPress={() => setAdding(!adding)} />
           {edit ? <Btn small kind="danger" title="Återställ schema" onPress={resetSchedule} /> : null}
         </Row>
+        {edit ? <T dim size={12}>Öppna en punkt för att ändra intervall i timmar, {unit} eller månader, eller ta bort den.</T> : null}
+        {adding ? (
+          <View style={{ gap: 8 }}>
+            <Field label="Vad ska göras?" value={draft.name} onChange={(v) => setDraft({ ...draft, name: v })} placeholder="t.ex. Byt däck" />
+            <Row>
+              <Field label="Var … h" numeric value={str(draft.h)} onChange={(v) => setDraft({ ...draft, h: num(v) })} />
+              <Field label={`Var … ${unit}`} numeric value={str(draft.km)} onChange={(v) => setDraft({ ...draft, km: num(v) })} />
+              <Field label="Var … mån" numeric value={str(draft.months)} onChange={(v) => setDraft({ ...draft, months: num(v) })} />
+            </Row>
+            <Btn title="Lägg till" onPress={addOwn} />
+          </View>
+        ) : null}
       </Card>
+
+      <Card title="Hämta intervall">
+        <Btn kind="ghost" title="📄 Läs in från instruktionsboken (PDF)" onPress={() => router.push(`/service/pdf?id=${bike.id}`)} />
+        <Btn kind="ghost" title="👥 Scheman från andra med samma hoj" onPress={() => router.push(`/service/shared?id=${bike.id}`)} />
+      </Card>
+
+      {canNotify() ? (
+        <Card title="Påminnelser">
+          <T dim size={13}>MXEX visar en avisering (högst en per dag) när något behöver service eller när timmarna inte uppdaterats på två veckor. Den kommer när appen öppnas eller ligger i bakgrunden – en webbapp kan inte väcka telefonen helt på egen hand.</T>
+          {state.settings.notify && notifyAllowed() ? (
+            <Btn kind="ghost" title="🔔 På – stäng av" onPress={() => setNotify(false)} />
+          ) : (
+            <Btn title="🔔 Slå på påminnelser" onPress={() => setNotify(true)} />
+          )}
+        </Card>
+      ) : null}
     </Screen>
   );
 }

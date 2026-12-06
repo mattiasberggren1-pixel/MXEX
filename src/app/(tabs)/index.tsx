@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
-import { Pressable, View } from 'react-native';
+import { Image, Pressable, View } from 'react-native';
 import { FORKS, findModel } from '../../data/bikes';
 import { Btn, C, Card, Chips, Field, Row, Screen, T, num, str } from '../../components/ui';
 import { DISCIPLINES, SKILLS } from '../../logic/suspension';
-import { dueOf, useActiveBike, useStore } from '../../store';
+import { bikeDue, daysSinceUpdate, dist, useActiveBike, useStore, type Bike } from '../../store';
 import { useSync } from '../../sync';
 
 export default function Garage() {
@@ -23,6 +23,8 @@ export default function Garage() {
         <Chips options={SKILLS} value={r.skill} onChange={(v) => setRider({ skill: v })} />
         <T dim size={13}>Gren</T>
         <Chips options={DISCIPLINES} value={r.discipline} onChange={(v) => setRider({ discipline: v })} />
+        <T dim size={13}>Avstånd i</T>
+        <Chips options={['km', 'miles'] as const} value={state.settings.unit === 'mi' ? 'miles' : 'km'} onChange={(v) => update((s) => ({ ...s, settings: { ...s.settings, unit: v === 'miles' ? 'mi' : 'km' } }))} />
       </Card>
 
       <Card title="Mina cyklar" right={<Btn small title="+ Lägg till" onPress={() => router.push('/bike/new')} />}>
@@ -39,14 +41,16 @@ export default function Garage() {
               onLongPress={() => router.push(`/bike/${b.id}`)}
               style={{ borderWidth: 1, borderColor: on ? C.accent : C.line, borderRadius: 12, padding: 12, gap: 2 }}>
               <Row>
+                {b.photo ? <Image source={{ uri: b.photo }} style={{ width: 56, height: 56, borderRadius: 10 }} /> : null}
                 <View style={{ flex: 1 }}>
                   <T bold size={17}>{b.nickname || `${m?.brand ?? ''} ${m?.name ?? ''}`} {b.year}</T>
-                  <T dim size={13}>{FORKS[b.fork].name} · {b.hours} h</T>
+                  <T dim size={13}>{FORKS[b.fork].name} · {b.hours} h{b.km != null ? ` · ${dist(b.km, state.settings.unit)} ${state.settings.unit}` : ''}</T>
                 </View>
                 {on ? <T color={C.accent} bold>Aktiv</T> : null}
               </Row>
+              <StaleHint bike={b} />
               <Row>
-                <ServiceBtn bikeId={b.id} hours={b.hours} />
+                <ServiceBtn bike={b} />
                 <Btn small kind="ghost" title="Ändra" onPress={() => router.push(`/bike/${b.id}`)} />
               </Row>
             </Pressable>
@@ -61,11 +65,17 @@ export default function Garage() {
   );
 }
 
-function ServiceBtn({ bikeId, hours }: { bikeId: string; hours: number }) {
+/** Påminnelse om att uppdatera timmar/km när det var länge sedan. */
+function StaleHint({ bike }: { bike: Bike }) {
+  const d = daysSinceUpdate(bike);
+  if (d == null || d < 14 || bike.rideStart) return null;
+  return <T size={13} color={C.warn}>⏱ Timmarna uppdaterades för {d} dagar sedan – stämmer de? Tryck Service.</T>;
+}
+
+function ServiceBtn({ bike }: { bike: Bike }) {
   const { state } = useStore();
-  const due = state.services.filter((x) => x.bikeId === bikeId).map((x) => dueOf(x, hours).level);
-  const over = due.filter((l) => l === 'over').length;
-  const soon = due.filter((l) => l === 'soon').length;
+  const bikeId = bike.id;
+  const { over, soon } = bikeDue(state, bike);
   const badge = over ? `${over} att göra` : soon ? `${soon} snart` : null;
   return (
     <Pressable onPress={() => router.push(`/service/${bikeId}`)} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: over ? C.bad : C.line, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 }}>

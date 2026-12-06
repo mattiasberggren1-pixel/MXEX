@@ -17,6 +17,10 @@ type Ctx = {
   status: SyncStatus;
   signIn: (email: string, password: string) => Promise<string | null>;
   signUp: (email: string, password: string) => Promise<string | null>;
+  /** Loggar in – eller skapar kontot om e-posten är ny. */
+  signInOrUp: (email: string, password: string) => Promise<string | null>;
+  /** Skickar en inloggningslänk till e-posten (inget lösenord). */
+  sendLink: (email: string) => Promise<string | null>;
   signOut: () => Promise<void>;
   /** Skickar ett mejl med en länk för att välja nytt lösenord. */
   resetPassword: (email: string) => Promise<string | null>;
@@ -29,6 +33,9 @@ type Ctx = {
 };
 
 const SyncCtx = createContext<Ctx | null>(null);
+
+/** Länkar i mejl ska leda tillbaka till den adress appen körs på (GitHub-sidan eller den egna servern). */
+const appUrl = () => (Platform.OS === 'web' ? window.location.origin + (window.location.pathname.startsWith('/MXEX') ? '/MXEX/' : '/') : undefined);
 
 const svError = (msg: string) => {
   if (/invalid login/i.test(msg)) return 'Fel e-post eller lösenord.';
@@ -55,25 +62,25 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [recovery, setRecovery] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
-  // Länken i mejlet "nytt lösenord" öppnar appen med en engångsnyckel efter # i adressen.
+  // Länkar i mejl (nytt lösenord eller inloggningslänk) öppnar appen med en engångsnyckel efter # i adressen.
   useEffect(() => {
     if (Platform.OS !== 'web' || !window.location.hash.includes('=')) return;
     const p = new URLSearchParams(window.location.hash.slice(1));
-    const isRecovery = p.get('type') === 'recovery';
+    const type = p.get('type');
+    const isRecovery = type === 'recovery';
     const failed = p.get('error_code') || p.get('error');
-    if (!isRecovery && !failed) return;
+    const access_token = p.get('access_token'), refresh_token = p.get('refresh_token');
+    if (!isRecovery && !failed && !access_token) return;
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
     const open = () => setTimeout(() => router.push('/account'), 300);
     if (failed) {
       setRecoveryError('Länken fungerar inte längre – den gäller en timme och bara en gång. Be om en ny.');
       return void open();
     }
-    const access_token = p.get('access_token'), refresh_token = p.get('refresh_token');
     if (!access_token || !refresh_token) return;
     supabase.auth.setSession({ access_token, refresh_token }).then(({ error }) => {
-      if (error) setRecoveryError('Länken fungerar inte längre – be om en ny.');
-      else setRecovery(true);
-      open();
+      if (error) { setRecoveryError('Länken fungerar inte längre – be om en ny.'); return void open(); }
+      if (isRecovery) { setRecovery(true); open(); }
     });
   }, []);
 
@@ -143,10 +150,22 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     if (data.user && data.user.identities?.length === 0) return svError('already registered');
     return null;
   };
+  const signInOrUp = async (email: string, password: string) => {
+    const first = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (!first.error) return null;
+    if (!/invalid login/i.test(first.error.message)) return svError(first.error.message);
+    // Fel lösenord – eller så finns inget konto än. Försök skapa det.
+    const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
+    if (error) return svError(error.message);
+    if (data.user && data.user.identities?.length === 0) return 'Fel lösenord för det här kontot. Tryck "Glömt lösenordet?" eller logga in med länk via mejl.';
+    return null;
+  };
+  const sendLink = async (email: string) => {
+    const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: appUrl(), shouldCreateUser: true } });
+    return error ? svError(error.message) : null;
+  };
   const resetPassword = async (email: string) => {
-    // Länken ska leda tillbaka till den adress appen körs på (GitHub-sidan eller den egna servern).
-    const redirectTo = Platform.OS === 'web' ? window.location.origin + (window.location.pathname.startsWith('/MXEX') ? '/MXEX/' : '/') : undefined;
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: appUrl() });
     return error ? svError(error.message) : null;
   };
   const changePassword = async (password: string) => {
@@ -165,7 +184,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     replace(emptyState);
   };
 
-  return <SyncCtx.Provider value={{ session, status: userId ? status : 'av', signIn, signUp, signOut, resetPassword, changePassword, recovery, recoveryError }}>{children}</SyncCtx.Provider>;
+  return <SyncCtx.Provider value={{ session, status: userId ? status : 'av', signIn, signUp, signInOrUp, sendLink, signOut, resetPassword, changePassword, recovery, recoveryError }}>{children}</SyncCtx.Provider>;
 }
 
 export function useSync() {

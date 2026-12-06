@@ -12,6 +12,8 @@ if (BASE) {
 }
 execSync('npx expo export --platform web', { stdio: 'inherit' });
 cpSync('public', 'dist', { recursive: true });
+// pdf.js – läser serviceintervall ur instruktionsböcker (laddas bara när funktionen används).
+for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) cpSync(`node_modules/pdfjs-dist/build/${f}`, `dist/pdfjs/${f}`);
 
 const manifest = {
   name: 'MXEX',
@@ -35,7 +37,7 @@ const files = [];
 const walk = (d) => readdirSync(d).forEach((f) => {
   const p = join(d, f);
   if (statSync(p).isDirectory()) walk(p);
-  else if (!p.endsWith('.map') && !p.endsWith('sw.js')) files.push(BASE + '/' + p.slice('dist/'.length));
+  else if (!p.endsWith('.map') && !p.endsWith('sw.js') && !p.includes('pdfjs')) files.push(BASE + '/' + p.slice('dist/'.length));
 });
 walk('dist');
 const version = Date.now().toString(36);
@@ -43,6 +45,10 @@ writeFileSync('dist/sw.js', `const CACHE = 'mxex-${version}';
 const FILES = ${JSON.stringify(files.filter((f) => f !== BASE + '/index.html').concat(BASE + '/'))};
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((cs) => (cs[0] ? cs[0].focus() : self.clients.openWindow('${BASE}/'))));
+});
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;

@@ -1,12 +1,12 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Platform, TextInput } from 'react-native';
-import { Btn, C, Card, Chips, Screen, T, s as ui } from '../components/ui';
+import { Btn, C, Card, Screen, T, s as ui } from '../components/ui';
 import { useSync } from '../sync';
 
 export default function Account() {
-  const { session, status, signIn, signUp, signOut, resetPassword, changePassword, recovery, recoveryError } = useSync();
-  const [mode, setMode] = useState<'Logga in' | 'Skapa konto'>('Logga in');
+  const { session, status, signInOrUp, sendLink, signOut, resetPassword, changePassword, recovery, recoveryError } = useSync();
+  const [linkSent, setLinkSent] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -64,10 +64,21 @@ export default function Account() {
     if (!email.includes('@')) return setError('Skriv in din e-postadress.');
     if (password.length < 6) return setError('Lösenordet måste vara minst 6 tecken.');
     setBusy(true);
-    const err = mode === 'Logga in' ? await signIn(email, password) : await signUp(email, password);
+    const err = await signInOrUp(email, password);
     setBusy(false);
     if (err) setError(err);
     else router.back();
+  };
+
+  const sendLogin = async () => {
+    if (busy) return;
+    setError(null);
+    if (!email.includes('@')) return setError('Skriv in din e-postadress.');
+    setBusy(true);
+    const err = await sendLink(email);
+    setBusy(false);
+    if (err) setError(err);
+    else setLinkSent(true);
   };
 
   const sendReset = async () => {
@@ -88,7 +99,7 @@ export default function Account() {
           {sent ? (
             <>
               <T color={C.good}>✓ Om det finns ett konto för {email.trim()} har vi skickat ett mejl dit.</T>
-              <T dim size={13}>Öppna länken i mejlet (ämne "Reset your password") och välj ett nytt lösenord. Länken gäller en timme. Kommer inget mejl – titta i skräpposten.</T>
+              <T dim size={13}>Öppna länken i mejlet (ämne ”Reset your password”) och välj ett nytt lösenord. Länken gäller en timme. Kommer inget mejl – titta i skräpposten.</T>
             </>
           ) : (
             <>
@@ -104,22 +115,39 @@ export default function Account() {
     );
   }
 
+  if (linkSent) {
+    return (
+      <Screen>
+        <Card title="Kolla mejlen">
+          <T color={C.good}>✓ Vi har skickat en inloggningslänk till {email.trim()}.</T>
+          <T dim size={13}>Tryck på länken i mejlet (ämne ”Your Magic Link”) så loggas du in – är du ny skapas kontot automatiskt. Öppna länken på den här enheten. Länken gäller en timme. Kommer inget mejl – titta i skräpposten.</T>
+          <T dim size={13}>Har du lagt MXEX på hemskärmen i en iPhone öppnas länken i Safari i stället för i appen. Logga då in med lösenord i appen.</T>
+          <Btn kind="ghost" title="Tillbaka" onPress={() => { setLinkSent(false); setError(null); }} />
+        </Card>
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       {recoveryError ? <Card><T color={C.bad}>{recoveryError}</T></Card> : null}
       <Card>
-        <T>Med ett konto sparas allt i molnet – hojar, timmar, service, loggar och mappar. Du kan använda samma konto på flera enheter.</T>
-        <T dim size={13}>Det du redan har lagt in följer med när du loggar in.</T>
+        <T>Med ett konto sparas allt i molnet – hojar, timmar, service, loggar och mappar – och du kan använda flera enheter.</T>
+        <T dim size={13}>Det du redan har lagt in följer med. Du förblir inloggad tills du loggar ut.</T>
       </Card>
-      <Card>
-        <Chips options={['Logga in', 'Skapa konto'] as const} value={mode} onChange={(m) => { setMode(m); setError(null); }} />
+      <Card title="Logga in eller skapa konto">
         <T dim size={13}>E-post</T>
         <TextInput value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" placeholder="namn@exempel.se" placeholderTextColor="#5c6370" style={ui.input} />
-        <T dim size={13}>Lösenord {mode === 'Skapa konto' ? '(minst 6 tecken)' : ''}</T>
-        <TextInput value={password} onChangeText={setPassword} secureTextEntry autoComplete={mode === 'Logga in' ? 'current-password' : 'new-password'} placeholder="••••••" placeholderTextColor="#5c6370" style={ui.input} onSubmitEditing={submit} />
+        <T dim size={13}>Lösenord (minst 6 tecken)</T>
+        <TextInput value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" placeholder="••••••" placeholderTextColor="#5c6370" style={ui.input} onSubmitEditing={submit} />
         {error ? <T color={C.bad}>{error}</T> : null}
-        <Btn title={busy ? 'Vänta…' : mode} onPress={() => { if (!busy) submit(); }} />
-        {mode === 'Logga in' ? <Btn kind="ghost" title="Glömt lösenordet?" onPress={() => { setForgot(true); setError(null); }} /> : null}
+        <Btn title={busy ? 'Vänta…' : 'Fortsätt'} onPress={() => { if (!busy) submit(); }} />
+        <T dim size={12}>Har du inget konto skapas det direkt med det lösenord du skriver.</T>
+        <Btn kind="ghost" title="Glömt lösenordet?" onPress={() => { setForgot(true); setError(null); }} />
+      </Card>
+      <Card title="Utan lösenord">
+        <T dim size={13}>Skriv bara e-posten ovan och få en inloggningslänk.</T>
+        <Btn kind="ghost" title={busy ? 'Vänta…' : '📧 Skicka inloggningslänk'} onPress={sendLogin} />
       </Card>
     </Screen>
   );

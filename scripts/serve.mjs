@@ -8,7 +8,7 @@ const PORT = Number(process.env.PORT ?? 8071);
 const HOST = process.env.HOST ?? '127.0.0.1';
 const BASE = (process.env.BASE ?? '').replace(/\/$/, '');
 const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.ico': 'image/x-icon', '.svg': 'image/svg+xml',
   '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.css': 'text/css',
 };

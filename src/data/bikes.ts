@@ -67,6 +67,8 @@ export type Model = {
 };
 
 const NOW = 2026;
+/** Märket för allmänna hojtyper som inte finns i listan. */
+export const OTHER = 'Annan hoj / typ';
 
 // Hjälpare för att hålla listan kompakt.
 const g = (from: number, to: number, fork: ForkId, shock: ShockId, ecu: EcuId, extra: Partial<Gen> = {}): Gen =>
@@ -274,6 +276,13 @@ export const MODELS: Model[] = [
   m('TM Racing', 'MX 450Fi', '450-4T', 'mx', [g(2015, NOW, 'kyb-coil', 'other', 'generic-efi')]),
   m('TM Racing', 'MX 125/144', '125-2T', 'mx', [g(2010, NOW, 'kyb-coil', 'other', 'carb')]),
   m('Stark', 'Varg MX', 'electric', 'mx', [g(2023, NOW, 'kyb-coil', 'kyb', 'stark-app')]),
+  // ---------------- Andra typer (allmänna – sätt eget namn och anpassa schemat) ----------------
+  m(OTHER, 'Supermoto 4-takt', '450-4T', 'enduro', [g(1995, NOW, 'other-coil', 'other', 'generic-efi')]),
+  m(OTHER, 'Dual-sport / trail 4-takt', '450-4T', 'enduro', [g(1995, NOW, 'other-coil', 'other', 'generic-efi')]),
+  m(OTHER, 'Äventyrshoj', '450-4T', 'enduro', [g(1995, NOW, 'other-coil', 'other', 'generic-efi')]),
+  m(OTHER, 'Fyrhjuling 4-takt', '450-4T', 'enduro', [g(1995, NOW, 'other-coil', 'other', 'generic-efi')]),
+  m(OTHER, 'Enduro / cross 2-takt', '250-2T', 'enduro', [g(1995, NOW, 'other-coil', 'other', 'carb')]),
+  m(OTHER, 'Enduro / cross 4-takt', '450-4T', 'enduro', [g(1995, NOW, 'other-coil', 'other', 'generic-efi')]),
 ];
 
 export const BRANDS = Array.from(new Set(MODELS.map((x) => x.brand)));

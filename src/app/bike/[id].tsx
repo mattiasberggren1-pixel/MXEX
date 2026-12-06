@@ -1,9 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Platform, View } from 'react-native';
-import { Btn, Card, Chips, Field, Row, Screen, Select, T, num, str } from '../../components/ui';
-import { BRANDS, FORKS, SHOCKS, findModel, genFor, modelsFor, yearsFor, type ForkId, type ShockId } from '../../data/bikes';
-import { servicesFor, uid, useStore, type Bike } from '../../store';
+import { Alert, Image, Platform, Pressable, View } from 'react-native';
+import { Btn, C, Card, Chips, Field, Row, Screen, Select, T, num, str } from '../../components/ui';
+import { BRANDS, FORKS, OTHER, SHOCKS, findModel, genFor, modelsFor, yearsFor, type ForkId, type ShockId } from '../../data/bikes';
+import { dist, servicesFor, toKm, uid, useStore, type Bike } from '../../store';
+import { pickFile, shrinkPhoto } from '../../logic/web';
 
 export default function EditBike() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -46,6 +47,10 @@ export default function EditBike() {
       springsChanged: bike.springsChanged,
       stock: bike.stock ?? {},
       hours: bike.hours ?? 0,
+      km: bike.km,
+      photo: bike.photo,
+      hoursAt: existing && existing.hours === (bike.hours ?? 0) && existing.km === bike.km ? existing.hoursAt : Date.now(),
+      rideStart: existing?.rideStart,
     };
     update((s) => {
       const bikes = existing ? s.bikes.map((b) => (b.id === full.id ? full : b)) : [...s.bikes, full];
@@ -64,6 +69,12 @@ export default function EditBike() {
     };
     if (Platform.OS === 'web') { if (window.confirm('Ta bort cykeln?')) doIt(); }
     else Alert.alert('Ta bort cykeln?', '', [{ text: 'Avbryt' }, { text: 'Ta bort', style: 'destructive', onPress: doIt }]);
+  };
+
+  const unit = state.settings.unit;
+  const addPhoto = async () => {
+    const f = await pickFile('image/*');
+    if (f) set({ photo: await shrinkPhoto(f) });
   };
 
   const stock = bike.stock ?? {};
@@ -90,15 +101,30 @@ export default function EditBike() {
           <Select
             label="Modell"
             value={bike.modelId}
-            options={brand ? modelsFor(brand, year).map((m) => ({ value: m.id, label: m.name, sub: m.use === 'mx' ? 'Motocross' : 'Enduro/cross-country' })) : []}
+            options={brand ? modelsFor(brand, year).map((m) => ({ value: m.id, label: m.name, sub: m.brand === OTHER ? 'Allmänt schema – ge den ett namn nedan' : m.use === 'mx' ? 'Motocross' : 'Enduro/cross-country' })) : []}
             onChange={(v) => pickModel(v)}
             placeholder={brand ? 'Välj modell' : '—'}
           />
         </Row>
         <Row>
-          <Field label="Smeknamn (valfritt)" value={bike.nickname ?? ''} onChange={(v) => set({ nickname: v || undefined })} />
-          <View style={{ width: 130 }}>
-            <Field label="Motortimmar nu" numeric value={str(bike.hours)} onChange={(v) => set({ hours: num(v) ?? 0 })} />
+          <Field label={brand === OTHER ? 'Namn, t.ex. Husqvarna 701' : 'Smeknamn (valfritt)'} value={bike.nickname ?? ''} onChange={(v) => set({ nickname: v || undefined })} />
+          <View style={{ width: 120 }}>
+            <Field label="Motortimmar" numeric value={str(bike.hours)} onChange={(v) => set({ hours: num(v) ?? 0 })} />
+          </View>
+        </Row>
+        <Row>
+          <View style={{ width: 160 }}>
+            <Field label={`Mätarställning (${unit}, valfritt)`} numeric value={bike.km != null ? str(dist(bike.km, unit)) : ''} onChange={(v) => { const n = num(v); set({ km: n == null ? undefined : Math.round(toKm(n, unit)) }); }} />
+          </View>
+          <T dim size={12} style={{ flex: 1 }}>För hojar som körs på väg eller i skog. Då kan service också räknas i {unit}.</T>
+        </Row>
+        <Row>
+          <Pressable onPress={addPhoto} style={{ width: 84, height: 84, borderRadius: 12, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            {bike.photo ? <Image source={{ uri: bike.photo }} style={{ width: 84, height: 84 }} /> : <T size={28}>📷</T>}
+          </Pressable>
+          <View style={{ flex: 1, gap: 6 }}>
+            <Btn small kind="ghost" title={bike.photo ? 'Byt foto' : 'Lägg till foto'} onPress={addPhoto} />
+            {bike.photo ? <Btn small kind="ghost" title="Ta bort foto" onPress={() => set({ photo: undefined })} /> : null}
           </View>
         </Row>
       </Card>
