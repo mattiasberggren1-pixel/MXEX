@@ -5,7 +5,7 @@ import { Btn, C, Card, Screen, T, s as ui } from '../components/ui';
 import { useSync } from '../sync';
 
 export default function Account() {
-  const { session, status, signInOrUp, sendLink, signOut, resetPassword, changePassword, recovery, recoveryError } = useSync();
+  const { session, status, signInOrUp, sendLink, signOut, resetPassword, changePassword, linkError } = useSync();
   const [linkSent, setLinkSent] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -44,7 +44,6 @@ export default function Account() {
     );
     return (
       <Screen>
-        {recovery ? <Card title="Välj nytt lösenord">{pwForm}</Card> : null}
         <Card title="Inloggad">
           <T>{session.user.email}</T>
           <T color={status === 'fel' ? C.bad : C.good}>
@@ -52,7 +51,7 @@ export default function Account() {
           </T>
           <T dim size={13}>Logga in med samma konto på en annan telefon eller dator så får du samma hojar, timmar, service och mappar där.</T>
           {pwMsg?.ok ? <T color={C.good}>{pwMsg.text}</T> : null}
-          {recovery ? null : showPw ? pwForm : <Btn kind="ghost" title="Byt lösenord" onPress={() => { setShowPw(true); setPwMsg(null); }} />}
+          {showPw ? pwForm : <Btn kind="ghost" title="Byt lösenord" onPress={() => { setShowPw(true); setPwMsg(null); }} />}
           <Btn kind="danger" title="Logga ut" onPress={out} />
         </Card>
       </Screen>
@@ -99,7 +98,7 @@ export default function Account() {
           {sent ? (
             <>
               <T color={C.good}>✓ Om det finns ett konto för {email.trim()} har vi skickat ett mejl dit.</T>
-              <T dim size={13}>Öppna länken i mejlet (ämne ”Reset your password”) och välj ett nytt lösenord. Länken gäller en timme. Kommer inget mejl – titta i skräpposten.</T>
+              <T dim size={13}>Öppna länken i mejlet och välj ett nytt lösenord. Gå sedan tillbaka hit och logga in. Kommer inget mejl – titta i skräpposten.</T>
             </>
           ) : (
             <>
@@ -120,7 +119,7 @@ export default function Account() {
       <Screen>
         <Card title="Kolla mejlen">
           <T color={C.good}>✓ Vi har skickat en inloggningslänk till {email.trim()}.</T>
-          <T dim size={13}>Tryck på länken i mejlet (ämne ”Your Magic Link”) så loggas du in – är du ny skapas kontot automatiskt. Öppna länken på den här enheten. Länken gäller en timme. Kommer inget mejl – titta i skräpposten.</T>
+          <T dim size={13}>Tryck på länken i mejlet så loggas du in – är du ny skapas kontot automatiskt. Öppna helst länken på den här enheten. Kommer inget mejl – titta i skräpposten.</T>
           <T dim size={13}>Har du lagt MXEX på hemskärmen i en iPhone öppnas länken i Safari i stället för i appen. Logga då in med lösenord i appen.</T>
           <Btn kind="ghost" title="Tillbaka" onPress={() => { setLinkSent(false); setError(null); }} />
         </Card>
@@ -130,7 +129,7 @@ export default function Account() {
 
   return (
     <Screen>
-      {recoveryError ? <Card><T color={C.bad}>{recoveryError}</T></Card> : null}
+      {linkError ? <Card><T color={C.bad}>{linkError}</T></Card> : null}
       <Card>
         <T>Med ett konto sparas allt i molnet – hojar, timmar, service, loggar och mappar – och du kan använda flera enheter.</T>
         <T dim size={13}>Det du redan har lagt in följer med. Du förblir inloggad tills du loggar ut.</T>

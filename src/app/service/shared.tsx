@@ -4,10 +4,14 @@ import { Platform, TextInput, View } from 'react-native';
 import { Btn, C, Card, Row, Screen, T, s as ui } from '../../components/ui';
 import { findModel } from '../../data/bikes';
 import { dist, uid, useStore, type Service } from '../../store';
-import { supabase, useSync } from '../../sync';
+import { addDoc, collection, deleteDoc, doc, getDocs, increment, limit, query, updateDoc, where } from 'firebase/firestore/lite';
+import { db, useSync } from '../../sync';
 
 type Item = Pick<Service, 'key' | 'name' | 'what' | 'intervalH' | 'intervalKm' | 'months' | 'once'>;
-type Profile = { id: string; model_id: string; year: number; title: string; items: Item[]; author_id: string; uses: number; created_at: string };
+type Profile = { id: string; model_id: string; year: number; title: string; items: Item[]; author_id: string; uses: number; created_at: number };
+
+/** Firestore tar inte emot fält som är undefined. */
+const clean = (it: Item) => Object.fromEntries(Object.entries(it).filter(([, v]) => v !== undefined)) as Item;
 
 export default function SharedProfiles() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -21,14 +25,21 @@ export default function SharedProfiles() {
   const [open, setOpen] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!bike) return;
     setError(null);
-    const { data, error } = await supabase.from('service_profiles').select('*').eq('model_id', bike.modelId).order('uses', { ascending: false }).limit(50);
-    if (error) return setError(/fetch|network/i.test(error.message) ? 'Ingen kontakt med servern – försök igen senare.' : 'Delade scheman är inte igång än.');
-    // Närmast årsmodell först.
-    setList((data as Profile[]).sort((a, b) => Math.abs(a.year - bike.year) - Math.abs(b.year - bike.year) || b.uses - a.uses));
+    let data: Profile[];
+    if (!db) return setError('Delade scheman är inte igång just nu.');
+    try {
+      const snap = await getDocs(query(collection(db, 'service_profiles'), where('model_id', '==', bike.modelId), limit(100)));
+      data = snap.docs.map((d) => ({ ...(d.data() as Omit<Profile, 'id'>), id: d.id }));
+    } catch {
+      return setError('Ingen kontakt med servern – försök igen senare.');
+    }
+    // Närmast årsmodell först, sedan mest använda.
+    setList(data.sort((a, b) => Math.abs(a.year - bike.year) - Math.abs(b.year - bike.year) || b.uses - a.uses));
   }, [bike?.modelId, bike?.year]);
 
   useEffect(() => { load(); }, [load]);
@@ -49,7 +60,7 @@ export default function SharedProfiles() {
           }),
         ],
       }));
-      supabase.rpc('use_service_profile', { pid: p.id }).then(() => {});
+      if (session) updateDoc(doc(db, 'service_profiles', p.id), { uses: increment(1) }).catch(() => {});
       router.back();
     };
     const q = `Byt ditt serviceschema mot "${p.title}"? Det du redan markerat som gjort behålls för punkter med samma namn.`;
@@ -59,9 +70,15 @@ export default function SharedProfiles() {
   const share = async () => {
     setMsg(null);
     if (!title.trim()) return setMsg('Ge schemat ett namn, t.ex. "Hårdkörning, olja var 5:e h".');
-    const items: Item[] = mine.map(({ key, name, what, intervalH, intervalKm, months, once }) => ({ key, name, what, intervalH, intervalKm, months, once }));
-    const { error } = await supabase.from('service_profiles').insert({ model_id: bike.modelId, year: bike.year, title: title.trim(), items });
-    if (error) return setMsg('Kunde inte dela just nu – försök igen senare.');
+    if (!session) return;
+    if (busy) return;
+    const items: Item[] = mine.map(({ key, name, what, intervalH, intervalKm, months, once }) => clean({ key, name, what, intervalH, intervalKm, months, once }));
+    setBusy(true);
+    try {
+      await addDoc(collection(db, 'service_profiles'), { model_id: bike.modelId, year: bike.year, title: title.trim().slice(0, 80), items, author_id: session.user.id, uses: 0, created_at: Date.now() });
+    } catch {
+      return setMsg('Kunde inte dela just nu – försök igen senare.');
+    } finally { setBusy(false); }
     setTitle('');
     setMsg('✓ Delat! Andra med samma modell kan nu använda ditt schema.');
     load();
@@ -69,7 +86,7 @@ export default function SharedProfiles() {
 
   const remove = async (p: Profile) => {
     if (Platform.OS === 'web' && !window.confirm('Ta bort ditt delade schema?')) return;
-    await supabase.from('service_profiles').delete().eq('id', p.id);
+    try { await deleteDoc(doc(db, 'service_profiles', p.id)); } catch { return setError('Kunde inte ta bort just nu – försök igen senare.'); }
     load();
   };
 
@@ -114,7 +131,7 @@ export default function SharedProfiles() {
             <T dim size={13}>Delar dina {mine.length} servicepunkter med intervall – inga timmar, anteckningar eller annat om dig.</T>
             <TextInput value={title} onChangeText={setTitle} placeholder='Namn, t.ex. "Hobby, olja var 5:e h"' placeholderTextColor="#5c6370" style={ui.input} />
             {msg ? <T color={msg.startsWith('✓') ? C.good : C.bad}>{msg}</T> : null}
-            <Btn title="Dela" onPress={share} />
+            <Btn title={busy ? 'Delar…' : 'Dela'} onPress={share} />
           </>
         ) : (
           <>

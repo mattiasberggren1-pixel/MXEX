@@ -1,22 +1,30 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createClient, type Session } from '@supabase/supabase-js';
+import { initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword, getAuth, isSignInWithEmailLink, onAuthStateChanged, sendPasswordResetEmail,
+  sendSignInLinkToEmail, signInWithEmailAndPassword, signInWithEmailLink, signOut as fbSignOut, updatePassword,
+} from 'firebase/auth';
+import { doc, getDoc, getFirestore, setDoc } from 'firebase/firestore/lite';
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
-import { SUPABASE_KEY, SUPABASE_URL } from './config';
+import { FIREBASE } from './config';
 import { emptyState, mergeStates, useStore, type State } from './store';
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-  auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
-});
+/** Utan konfiguration (t.ex. under bygget) körs appen helt lokalt. */
+const ON = !!FIREBASE.apiKey;
+const app = ON ? initializeApp(FIREBASE) : null;
+export const auth = (app ? getAuth(app) : null) as ReturnType<typeof getAuth>;
+if (auth) auth.languageCode = 'sv';
+export const db = (app ? getFirestore(app) : null) as ReturnType<typeof getFirestore>;
+const OFF_MSG = 'Molnet är inte igång just nu – din data sparas på enheten.';
 
+/** Samma form som förut, så att resten av appen kan läsa session.user.id / .email. */
+type Session = { user: { id: string; email: string } };
 type SyncStatus = 'av' | 'synkar' | 'synkad' | 'fel';
 
 type Ctx = {
   session: Session | null;
   status: SyncStatus;
-  signIn: (email: string, password: string) => Promise<string | null>;
-  signUp: (email: string, password: string) => Promise<string | null>;
   /** Loggar in – eller skapar kontot om e-posten är ny. */
   signInOrUp: (email: string, password: string) => Promise<string | null>;
   /** Skickar en inloggningslänk till e-posten (inget lösenord). */
@@ -26,26 +34,32 @@ type Ctx = {
   resetPassword: (email: string) => Promise<string | null>;
   /** Byter lösenord för den som är inloggad. */
   changePassword: (password: string) => Promise<string | null>;
-  /** Man kom in via länken i mejlet och ska välja nytt lösenord. */
-  recovery: boolean;
-  /** Länken i mejlet fungerade inte (t.ex. för gammal). */
-  recoveryError: string | null;
+  /** Inloggningslänken i mejlet fungerade inte (t.ex. för gammal). */
+  linkError: string | null;
 };
 
 const SyncCtx = createContext<Ctx | null>(null);
+const LINK_EMAIL = 'mxex-link-email';
+/** Firestore tar max 1 MiB per dokument. */
+const MAX_BYTES = 1_000_000;
 
 /** Länkar i mejl ska leda tillbaka till den adress appen körs på (GitHub-sidan eller den egna servern). */
-const appUrl = () => (Platform.OS === 'web' ? window.location.origin + (window.location.pathname.startsWith('/MXEX') ? '/MXEX/' : '/') : undefined);
+const appUrl = () => window.location.origin + (window.location.pathname.startsWith('/MXEX') ? '/MXEX/' : '/');
 
-const svError = (msg: string) => {
-  if (/invalid login/i.test(msg)) return 'Fel e-post eller lösenord.';
-  if (/already registered|already exists/i.test(msg)) return 'Det finns redan ett konto med den e-posten – logga in i stället.';
-  if (/at least 6|password should/i.test(msg)) return 'Lösenordet måste vara minst 6 tecken.';
-  if (/invalid.*email|email.*invalid/i.test(msg)) return 'Kontrollera e-postadressen.';
-  if (/rate limit|only request this after/i.test(msg)) return 'För många mejl har skickats just nu – vänta en stund och försök igen.';
-  if (/different from the old/i.test(msg)) return 'Välj ett annat lösenord än det gamla.';
-  if (/fetch|network/i.test(msg)) return 'Ingen kontakt med servern – kontrollera täckningen.';
-  return msg;
+const code = (e: unknown) => (e as { code?: string })?.code ?? String(e);
+
+export const svError = (e: unknown) => {
+  const c = code(e);
+  if (/invalid-credential|wrong-password|user-not-found/.test(c)) return 'Fel e-post eller lösenord.';
+  if (/email-already-in-use/.test(c)) return 'Det finns redan ett konto med den e-posten – logga in i stället.';
+  if (/weak-password/.test(c)) return 'Lösenordet måste vara minst 6 tecken.';
+  if (/invalid-email|missing-email/.test(c)) return 'Kontrollera e-postadressen.';
+  if (/too-many-requests|quota-exceeded/.test(c)) return 'För många försök just nu – vänta en stund och försök igen.';
+  if (/requires-recent-login/.test(c)) return 'Av säkerhetsskäl: logga ut och in igen, byt sedan lösenord.';
+  if (/invalid-action-code|expired-action-code/.test(c)) return 'Länken fungerar inte längre – den gäller en gång. Be om en ny.';
+  if (/network|unavailable|deadline/.test(c)) return 'Ingen kontakt med servern – kontrollera täckningen.';
+  if (/permission-denied/.test(c)) return 'Servern nekade – logga ut och in igen.';
+  return 'Något gick fel (' + c.replace('auth/', '') + '). Försök igen.';
 };
 
 export function SyncProvider({ children }: { children: ReactNode }) {
@@ -58,44 +72,36 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const pulled = useRef(false);
   /** Vem som är inloggad just nu – svar som kommer efter utloggning/byte ignoreras. */
   const activeUser = useRef<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
-  const [recovery, setRecovery] = useState(false);
-  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  useEffect(() => !ON ? undefined : onAuthStateChanged(auth, (u) => setSession(u ? { user: { id: u.uid, email: u.email ?? '' } } : null)), []);
 
-  // Länkar i mejl (nytt lösenord eller inloggningslänk) öppnar appen med en engångsnyckel efter # i adressen.
+  // Inloggningslänk i mejlet: öppnar appen med ?mode=signIn&oobCode=…
   useEffect(() => {
-    if (Platform.OS !== 'web' || !window.location.hash.includes('=')) return;
-    const p = new URLSearchParams(window.location.hash.slice(1));
-    const type = p.get('type');
-    const isRecovery = type === 'recovery';
-    const failed = p.get('error_code') || p.get('error');
-    const access_token = p.get('access_token'), refresh_token = p.get('refresh_token');
-    if (!isRecovery && !failed && !access_token) return;
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    const open = () => setTimeout(() => router.push('/account'), 300);
-    if (failed) {
-      setRecoveryError('Länken fungerar inte längre – den gäller en timme och bara en gång. Be om en ny.');
-      return void open();
-    }
-    if (!access_token || !refresh_token) return;
-    supabase.auth.setSession({ access_token, refresh_token }).then(({ error }) => {
-      if (error) { setRecoveryError('Länken fungerar inte längre – be om en ny.'); return void open(); }
-      if (isRecovery) { setRecovery(true); open(); }
-    });
-  }, []);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
+    if (!ON || Platform.OS !== 'web' || !isSignInWithEmailLink(auth, window.location.href)) return;
+    const href = window.location.href;
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    let email = localStorage.getItem(LINK_EMAIL);
+    // Länken öppnades på en annan enhet än där den begärdes.
+    if (!email) email = window.prompt('Skriv e-postadressen du fick länken till:')?.trim() || null;
+    if (!email) return;
+    signInWithEmailLink(auth, email, href)
+      .then(() => localStorage.removeItem(LINK_EMAIL))
+      .catch((e) => { setLinkError(svError(e)); setTimeout(() => router.push('/account'), 300); });
   }, []);
 
   const push = useCallback(async (s: State, userId: string) => {
     if (activeUser.current !== userId) return;
+    const json = JSON.stringify(s);
+    if (json.length > MAX_BYTES) return setStatus('fel');
     setStatus('synkar');
-    const { error } = await supabase.from('user_state').upsert({ user_id: userId, data: s, updated_at: new Date(s.updatedAt || Date.now()).toISOString() });
+    try {
+      await setDoc(doc(db, 'users', userId), { json, updatedAt: s.updatedAt || Date.now() });
+    } catch {
+      if (activeUser.current === userId) setStatus('fel');
+      return;
+    }
     if (activeUser.current !== userId) return;
-    if (error) return setStatus('fel');
     pushedAt.current = s.updatedAt;
     setStatus('synkad');
   }, []);
@@ -104,11 +110,17 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const pull = useCallback(async (userId: string) => {
     if (activeUser.current !== userId) return;
     setStatus('synkar');
-    const { data, error } = await supabase.from('user_state').select('data').eq('user_id', userId).maybeSingle();
+    let remote: State | undefined;
+    try {
+      const snap = await getDoc(doc(db, 'users', userId));
+      const json = snap.exists() ? (snap.data().json as string) : null;
+      remote = json ? (JSON.parse(json) as State) : undefined;
+    } catch {
+      if (activeUser.current === userId) setStatus('fel');
+      return;
+    }
     if (activeUser.current !== userId) return;
-    if (error) return setStatus('fel');
     const local = stateRef.current;
-    const remote = data?.data as State | undefined;
     const merged = remote ? mergeStates(local, { ...emptyState, ...remote }) : local;
     if (merged !== local) replace(merged);
     pulled.current = true;
@@ -125,11 +137,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const onActive = () => pull(userId);
     const sub = AppState.addEventListener('change', (st) => st === 'active' && onActive());
     const onFocus = () => document.visibilityState === 'visible' && onActive();
-    if (Platform.OS === 'web') document.addEventListener('visibilitychange', onFocus);
+    const onOnline = () => onActive();
+    if (Platform.OS === 'web') { document.addEventListener('visibilitychange', onFocus); window.addEventListener('online', onOnline); }
     return () => {
       clearTimeout(first);
       sub.remove();
-      if (Platform.OS === 'web') document.removeEventListener('visibilitychange', onFocus);
+      if (Platform.OS === 'web') { document.removeEventListener('visibilitychange', onFocus); window.removeEventListener('online', onOnline); }
     };
   }, [ready, userId, pull]);
 
@@ -140,51 +153,60 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [state.updatedAt, userId, push]);
 
-  const signIn = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    return error ? svError(error.message) : null;
-  };
-  const signUp = async (email: string, password: string) => {
-    const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
-    if (error) return svError(error.message);
-    if (data.user && data.user.identities?.length === 0) return svError('already registered');
-    return null;
-  };
   const signInOrUp = async (email: string, password: string) => {
-    const first = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    if (!first.error) return null;
-    if (!/invalid login/i.test(first.error.message)) return svError(first.error.message);
+    if (!ON) return OFF_MSG;
+    const e = email.trim();
+    try {
+      await signInWithEmailAndPassword(auth, e, password);
+      return null;
+    } catch (err) {
+      if (!/invalid-credential|user-not-found|wrong-password/.test(code(err))) return svError(err);
+    }
     // Fel lösenord – eller så finns inget konto än. Försök skapa det.
-    const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
-    if (error) return svError(error.message);
-    if (data.user && data.user.identities?.length === 0) return 'Fel lösenord för det här kontot. Tryck "Glömt lösenordet?" eller logga in med länk via mejl.';
-    return null;
+    try {
+      await createUserWithEmailAndPassword(auth, e, password);
+      return null;
+    } catch (err) {
+      if (/email-already-in-use/.test(code(err))) return 'Fel lösenord för det här kontot. Tryck "Glömt lösenordet?" eller logga in med länk via mejl.';
+      return svError(err);
+    }
   };
   const sendLink = async (email: string) => {
-    const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: appUrl(), shouldCreateUser: true } });
-    return error ? svError(error.message) : null;
+    if (!ON) return OFF_MSG;
+    try {
+      await sendSignInLinkToEmail(auth, email.trim(), { url: appUrl(), handleCodeInApp: true });
+      localStorage.setItem(LINK_EMAIL, email.trim());
+      return null;
+    } catch (e) { return svError(e); }
   };
   const resetPassword = async (email: string) => {
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: appUrl() });
-    return error ? svError(error.message) : null;
+    if (!ON) return OFF_MSG;
+    try {
+      await sendPasswordResetEmail(auth, email.trim(), { url: appUrl() });
+      return null;
+    } catch (e) {
+      // Avslöja inte om kontot finns.
+      return /user-not-found/.test(code(e)) ? null : svError(e);
+    }
   };
   const changePassword = async (password: string) => {
-    const { error } = await supabase.auth.updateUser({ password });
-    if (error) return svError(error.message);
-    setRecovery(false);
-    return null;
+    if (!auth.currentUser) return 'Du är inte inloggad.';
+    try {
+      await updatePassword(auth.currentUser, password);
+      return null;
+    } catch (e) { return svError(e); }
   };
   const signOut = async () => {
     // Ladda upp sista ändringarna innan vi tömmer telefonen.
     if (userId && state.updatedAt > pushedAt.current) await push(stateRef.current, userId);
     activeUser.current = null;
-    await supabase.auth.signOut();
+    await fbSignOut(auth);
     pulled.current = false;
     pushedAt.current = 0;
     replace(emptyState);
   };
 
-  return <SyncCtx.Provider value={{ session, status: userId ? status : 'av', signIn, signUp, signInOrUp, sendLink, signOut, resetPassword, changePassword, recovery, recoveryError }}>{children}</SyncCtx.Provider>;
+  return <SyncCtx.Provider value={{ session, status: userId ? status : 'av', signInOrUp, sendLink, signOut, resetPassword, changePassword, linkError }}>{children}</SyncCtx.Provider>;
 }
 
 export function useSync() {

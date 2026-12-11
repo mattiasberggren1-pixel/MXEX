@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Varje användares data: bara ägaren kommer åt den.
+    match /users/{uid} {
+      allow get, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['json', 'updatedAt']);
+    }
+    // Delade servicescheman: alla läser, inloggade delar, bara författaren tar bort.
+    match /service_profiles/{id} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['model_id', 'year', 'title', 'items', 'author_id', 'uses', 'created_at'])
+        && request.resource.data.author_id == request.auth.uid
+        && request.resource.data.uses == 0
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 80
+        && request.resource.data.items is list && request.resource.data.items.size() <= 100;
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uses'])
+        && request.resource.data.uses == resource.data.uses + 1;
+      allow delete: if request.auth != null && resource.data.author_id == request.auth.uid;
+    }
+  }
+}
