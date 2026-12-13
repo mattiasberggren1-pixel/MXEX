@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { findModel, type ForkId, type ShockId } from './data/bikes';
-import { isFrequent, serviceTemplate, type Src } from './data/service';
+import { isFrequent, isHobby, serviceTemplate, type Src } from './data/service';
 import type { Rider, Terrain } from './logic/suspension';
 
 export type Clickers = {
@@ -35,6 +35,8 @@ export type Bike = {
   photo?: string;
   /** Starttid (ms) för pågående körning – timmarna läggs till när den stoppas. */
   rideStart?: number;
+  /** Version av serviceschemat som cykelns poster uppgraderats till. */
+  svc?: number;
 };
 
 export type EngineMap = {
@@ -215,10 +217,10 @@ export function useActiveBike(): Bike | undefined {
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /** Serviceposter från tillverkarens schema för en cykel. */
-export function servicesFor(bike: Pick<Bike, 'id' | 'modelId' | 'year' | 'hours' | 'km'>): Service[] {
+export function servicesFor(bike: Pick<Bike, 'id' | 'modelId' | 'year' | 'hours' | 'km'>, skill?: string): Service[] {
   const m = findModel(bike.modelId);
   if (!m) return [];
-  return serviceTemplate(m, bike.year).items.filter((it) => !(it.once && bike.hours >= (it.intervalH ?? 0))).map((it) => ({
+  return serviceTemplate(m, bike.year, isHobby(skill)).items.filter((it) => !(it.once && bike.hours >= (it.intervalH ?? 0))).map((it) => ({
     id: uid(),
     bikeId: bike.id,
     key: it.key,
@@ -233,6 +235,35 @@ export function servicesFor(bike: Pick<Bike, 'id' | 'modelId' | 'year' | 'hours'
     lastKm: bike.km,
     lastDate: Date.now(),
   }));
+}
+
+export const SVC_VERSION = 2;
+
+/**
+ * Uppgraderar en befintlig cykels schema: lägger till kamkedja och, för motionärer,
+ * längre motorintervall – men bara där användaren inte själv ändrat intervallet.
+ * Returnerar null om inget behöver ändras.
+ */
+export function upgradeServices(s: State, bike: Bike): State | null {
+  if ((bike.svc ?? 1) >= SVC_VERSION) return null;
+  const m = findModel(bike.modelId);
+  const mark = { ...s, bikes: s.bikes.map((b) => (b.id === bike.id ? { ...b, svc: SVC_VERSION } : b)) };
+  if (!m) return mark;
+  const base = serviceTemplate(m, bike.year).items;
+  const now = serviceTemplate(m, bike.year, isHobby(s.rider.skill)).items;
+  const mine = s.services.filter((x) => x.bikeId === bike.id);
+  let services = s.services.map((x) => {
+    if (x.bikeId !== bike.id || !x.key || (x.src !== 'tillverkare' && x.src !== 'praxis')) return x;
+    const was = base.find((i) => i.key === x.key), want = now.find((i) => i.key === x.key);
+    if (!was || !want || x.intervalH !== was.intervalH || want.intervalH === was.intervalH) return x;
+    return { ...x, intervalH: want.intervalH, what: want.what, src: want.src };
+  });
+  const cam = now.find((i) => i.key === 'camchain');
+  const piston = mine.find((x) => x.key === 'piston');
+  if (cam && piston && !mine.some((x) => x.key === 'camchain')) {
+    services = [...services, { id: uid(), bikeId: bike.id, key: cam.key, name: cam.name, what: cam.what, intervalH: piston.intervalH === base.find((i) => i.key === 'piston')?.intervalH ? cam.intervalH : piston.intervalH, src: cam.src, lastH: piston.lastH, lastKm: piston.lastKm, lastDate: piston.lastDate }];
+  }
+  return { ...mark, services };
 }
 
 export type Due = { left?: number; kmLeft?: number; daysLeft?: number; level: 'over' | 'soon' | 'ok' | 'done' };

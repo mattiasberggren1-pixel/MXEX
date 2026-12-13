@@ -56,7 +56,7 @@ export default function EditBike() {
       const bikes = existing ? s.bikes.map((b) => (b.id === full.id ? full : b)) : [...s.bikes, full];
       // Ny cykel, eller bytt modell/år → hämta tillverkarens serviceschema.
       const changed = !existing || existing.modelId !== full.modelId || existing.year !== full.year;
-      const services = changed ? [...s.services.filter((x) => x.bikeId !== full.id), ...servicesFor(full)] : s.services;
+      const services = changed ? [...s.services.filter((x) => x.bikeId !== full.id), ...servicesFor(full, s.rider.skill)] : s.services;
       return { ...s, bikes, services, activeBikeId: full.id };
     });
     router.back();

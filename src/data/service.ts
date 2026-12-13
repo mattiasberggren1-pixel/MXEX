@@ -140,7 +140,41 @@ function ktmTemplate(model: Model, year: number): ServiceTemplate {
 /** När schemat är lånat från en annan modell/årsmodell räknas det inte som tillverkarens för just din cykel. */
 const borrowed = (items: ServiceItem[]): ServiceItem[] => items.map((i) => (i.src === 'tillverkare' ? { ...i, src: 'praxis' } : i));
 
-export function serviceTemplate(model: Model, year: number): ServiceTemplate {
+export function serviceTemplate(model: Model, year: number, hobby = false): ServiceTemplate {
+  const t = baseTemplate(model, year);
+  return { ...t, items: adjustEngine(t.items, model, hobby) };
+}
+
+/** Nybörjare och motionärer kör sällan motorn på max – då håller motordelarna betydligt längre. */
+export const isHobby = (skill?: string) => skill === 'nybörjare' || skill === 'motionär';
+
+/** Ungefärlig kolvtid för motionskörning (h). Inte tillverkarens siffra – kontrollera hellre än gissa. */
+export function hobbyPistonH(model: Model): number {
+  if (isTwoStroke(model)) return model.cls === '250-2T' || model.cls === '300-2T' ? 60 : 40;
+  return model.cls === '450-4T' ? 100 : model.cls === '250-4T' || model.cls === '350-4T' ? 80 : 60;
+}
+
+const HOBBY_NOTE = 'Anpassat för motionskörning: tillverkarens tid gäller tävling med motorn på max. Byt tidigare om motorn drar olja, blir svårstartad, tappar kraft eller om ett läckagetest visar slitage.';
+
+/** Lägger till kamkedja på 4-takt och förlänger motorintervallen för motionärer. */
+function adjustEngine(items: ServiceItem[], model: Model, hobby: boolean): ServiceItem[] {
+  const piston = items.find((i) => i.key === 'piston');
+  if (!piston) return items;
+  const out: ServiceItem[] = [];
+  for (const i of items) {
+    if (i.key === 'piston' && hobby) out.push({ ...i, intervalH: Math.max(i.intervalH ?? 0, hobbyPistonH(model)), what: `${i.what} ${HOBBY_NOTE}`, src: 'praxis' });
+    else if (i.key === 'valves' && hobby) out.push({ ...i, intervalH: Math.max(i.intervalH ?? 0, 30), src: 'praxis' });
+    else out.push(i);
+    if (i.key === 'piston' && !isTwoStroke(model) && !items.some((x) => x.key === 'camchain')) {
+      out.push({ ...camchain, intervalH: out[out.length - 1].intervalH });
+    }
+  }
+  return out;
+}
+
+const camchain: ServiceItem = { key: 'camchain', name: 'Kamkedja', what: 'Byt kamkedjan när kolven byts – toppen är ändå isär. Kontrollera spännare och glidskenor samtidigt.', src: 'praxis' };
+
+function baseTemplate(model: Model, year: number): ServiceTemplate {
   const twoStroke = isTwoStroke(model);
   if (['KTM', 'Husqvarna', 'GasGas'].includes(model.brand)) return ktmTemplate(model, year);
   if (model.brand === 'Honda' && !twoStroke && model.cls !== '85') {
@@ -218,7 +252,8 @@ const PART_TERMS: Record<string, string> = {
   oil: 'oljefilter',
   oilfilter: 'oljefilter',
   gearoil: 'växellådsolja',
-  piston: 'kolv kolvsats',
+  piston: 'kolvsats',
+  camchain: 'kamkedja',
   valves: 'ventilshims',
   linkage: 'länkagelager',
   fork: 'gaffelolja',
@@ -229,14 +264,70 @@ const PART_TERMS: Record<string, string> = {
   reeds: 'membranblad',
 };
 
-/** Söklänk till delar på 24MX för en servicepost (Google-sökning begränsad till 24mx.se). */
-export function partsLink(key: string | undefined, model: Model, year: number): string | null {
+export type PartsLink = { title: string; url: string };
+
+const g = (q: string, extra = '') => `https://www.google.com/search?${extra}q=${encodeURIComponent(q)}`;
+
+/** Söklänkar för delar: prisjämförelse över alla butiker plus de vanligaste MX-butikerna. */
+export function partsLinks(key: string | undefined, model: Model, year: number): PartsLink[] {
   const term = key?.startsWith('ktm-') ? 'servicekit' : key ? PART_TERMS[key] : undefined;
-  if (!term) return null;
-  const q = `site:24mx.se ${term} ${model.brand} ${model.name.split(' / ')[0]} ${year}`;
-  return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+  if (!term) return [];
+  const bike = `${model.brand} ${model.name.split(' / ')[0]} ${year}`;
+  return [
+    { title: 'Jämför priser', url: g(`${term} ${bike}`, 'udm=28&') },
+    { title: '24MX', url: g(`site:24mx.se ${term} ${bike}`) },
+    { title: 'XLMOTO', url: g(`site:xlmoto.se ${term} ${bike}`) },
+  ];
 }
+
+/** Arbetsgång och inköpslista för motorjobben. */
+export type HowTo = { steps: string[]; buy: string[]; tip: string };
+
+export const HOWTO: Record<string, HowTo> = {
+  piston: {
+    steps: [
+      'Tvätta hojen. Töm kylarvätskan och ta bort sadel, tank, avgasrör och toppkåpa.',
+      'Ställ motorn i övre dödläge på kompressionstakten (märkena på kamdreven i linje). Lossa kamkedjespännaren och ta av kamdreven.',
+      'Lossa topplocket korsvis och lyft av det, dra sedan av cylindern försiktigt. Täck vevhuset med en ren trasa.',
+      'Ta bort låsringarna, tryck ut kolvbulten och ta av kolven. Kontrollera vevstaksbussningen – inget glapp.',
+      'Mät cylinderloppet (eller låt en verkstad göra det) och kontrollera ringgapet på de nya ringarna i cylindern.',
+      'Montera ringarna med märkningen uppåt, ny kolv med pilen mot avgassidan, ny bult och nya låsringar (öppningen bort från urtaget).',
+      'Nya packningar, cylinder och topp på plats. Dra topplocksbultarna korsvis till momentet i verkstadshandboken.',
+      'Kamdreven på med märkena i linje, spännaren tillbaka, vrid runt motorn för hand två varv och kontrollera märkena igen.',
+      'Kontrollera ventilspelet nu när allt är isär. Fyll kylarvätska och olja.',
+      'Kör in: 15–20 min lugnt med varierat varvtal och ingen full gas, låt svalna, byt olja och filter.',
+    ],
+    buy: ['Kolvsats: kolv, ringar, kolvbult och låsringar (rätt storlek A/B/C, stämplad på cylindern)', 'Toppackningssats: topplocks- och cylinderfotspackning, O-ringar', 'Kamkedja (byts samtidigt)', 'Motorolja och oljefilter', 'Kylarvätska'],
+    tip: 'Kolvsatser från t.ex. Vertex, Wiseco eller Athena kostar ofta mindre än original och håller lika bra. Packningar: köp en komplett toppsats, det blir billigare än styckvis.',
+  },
+  camchain: {
+    steps: [
+      'Görs med toppen isär vid kolvbytet: ställ motorn i övre dödläge och ta av kamdreven.',
+      'Kontrollera spännaren (ska röra sig fritt och hålla) och glidskenorna (inga djupa spår eller sprickor).',
+      'Ta upp den nya kedjan genom kamkedjeschaktet. På de flesta 4-takter går det att trä den runt vevaxeldrevet utan att dela vevhuset – kolla verkstadshandboken för din modell.',
+      'Lägg på kamdreven med märkena i linje, montera spännaren och vrid motorn två varv för hand. Märkena ska stämma igen.',
+    ],
+    buy: ['Kamkedja (original rekommenderas – rätt längd och kvalitet)', 'Ev. spännare och glidskenor om de är slitna', 'Packning till spännaren'],
+    tip: 'Kamkedja är en av få delar där original är värt pengarna. Jämför priset hos flera butiker eller beställ original med artikelnumret från sprängskissen.',
+  },
+  valves: {
+    steps: [
+      'Motorn ska vara kall. Ta bort sadel, tank och ventilkåpan.',
+      'Ställ motorn i övre dödläge på kompressionstakten – kamloberna ska peka bort från ventilerna.',
+      'Mät spelet mellan kamlob och shim/vipparm på varje ventil med bladmått. Skriv ner värdena.',
+      'Jämför med spelet i instruktionsboken (insug och avgas skiljer sig).',
+      'Ligger något utanför: ta av kamaxlarna, mät de gamla shimsen och räkna fram rätt tjocklek (gammalt shim + uppmätt spel − rätt spel).',
+      'Byt shims, montera kamaxlarna med märkena i linje, vrid runt två varv och mät igen.',
+      'Spelet minskar med slitage. Krymper det snabbt mellan kontrollerna är ventilerna på väg att ta slut – då behövs en toppöverhaul.',
+    ],
+    buy: ['Ventilkåpspackning (om den är hård eller läcker)', 'Shims i rätt storlek – köp först när du mätt', 'Bladmått (0,05–0,30 mm)'],
+    tip: 'Shims kan ofta bytas billigt hos en verkstad eller köpas styckvis. Behöver bara en ventil justeras räcker ett shim.',
+  },
+};
+
+/** Jobb som görs samtidigt: när kolven byts är toppen ändå isär. */
+export const DONE_WITH: Record<string, string[]> = { piston: ['camchain', 'valves'] };
 
 /** Vanlig service visas alltid; resten ligger under "Större service". */
 export const isFrequent = (x: { key?: string; intervalH?: number; once?: boolean; months?: number }) =>
-  x.intervalH != null && x.intervalH <= 15 && !x.once && !['piston', 'valves'].includes(x.key ?? '') && !/^ktm-(45|90)h$/.test(x.key ?? '');
+  x.intervalH != null && x.intervalH <= 15 && !x.once && !['piston', 'camchain', 'valves'].includes(x.key ?? '') && !/^ktm-(45|90)h$/.test(x.key ?? '');

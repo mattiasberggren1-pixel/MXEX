@@ -4,8 +4,8 @@ import { router } from 'expo-router';
 import { Alert, Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { Btn, C, Card, Field, Row, Screen, T, num, str, s as ui } from '../../components/ui';
 import { findModel } from '../../data/bikes';
-import { isFrequent, oilFor, partsLink, serviceTemplate } from '../../data/service';
-import { dist, dueOf, servicesFor, toKm, uid, useStore, type Bike, type Service } from '../../store';
+import { DONE_WITH, HOWTO, isFrequent, isHobby, oilFor, partsLinks, serviceTemplate } from '../../data/service';
+import { dist, dueOf, servicesFor, toKm, uid, upgradeServices, useStore, type Bike, type Service } from '../../store';
 import { askNotify, canNotify, downloadText, notifyAllowed, toCsv } from '../../logic/web';
 
 const OIL_KEYS = ['oil', 'oilfilter', 'gearoil'];
@@ -26,6 +26,14 @@ export default function ServiceScreen() {
   const [kmDraft, setKmDraft] = useState('');
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<{ name: string; h?: number; km?: number; months?: number }>({ name: '' });
+  const [howOpen, setHowOpen] = useState(false);
+  /** Följejobb som INTE ska markeras tillsammans med huvudjobbet. */
+  const [skipWith, setSkipWith] = useState<string[]>([]);
+
+  // Befintliga cyklar får kamkedja och motionärsintervall utan att användaren behöver göra något.
+  useEffect(() => {
+    if (bike && (bike.svc ?? 1) < 2) update((s) => upgradeServices(s, bike) ?? s);
+  }, [bike?.id, bike?.svc]);
 
   useEffect(() => {
     if (!bike?.rideStart) return;
@@ -36,7 +44,8 @@ export default function ServiceScreen() {
   const model = bike ? findModel(bike.modelId) : undefined;
   if (!bike || !model) return <Screen><T dim>Cykeln finns inte.</T></Screen>;
 
-  const tmpl = serviceTemplate(model, bike.year);
+  const hobby = isHobby(state.rider.skill);
+  const tmpl = serviceTemplate(model, bike.year, hobby);
   const oil = oilFor(model);
   const items = state.services.filter((x) => x.bikeId === bike.id);
   const legacy = items.length > 0 && items.every((x) => !x.key);
@@ -47,7 +56,7 @@ export default function ServiceScreen() {
   const unit = state.settings.unit;
   const km = bike.km;
   const setItem = (sid: string, p: Partial<Service>) => update((s) => ({ ...s, services: s.services.map((x) => (x.id === sid ? { ...x, ...p } : x)) }));
-  const resetSchedule = () => update((s) => ({ ...s, services: [...s.services.filter((x) => x.bikeId !== bike.id), ...servicesFor(bike)] }));
+  const resetSchedule = () => update((s) => ({ ...s, services: [...s.services.filter((x) => x.bikeId !== bike.id), ...servicesFor(bike, state.rider.skill)] }));
 
   const startRide = () => setBike({ rideStart: Date.now() });
   const stopRide = () => {
@@ -74,6 +83,8 @@ export default function ServiceScreen() {
     setOpen(null);
     setNote('');
     setSel(null);
+    setHowOpen(false);
+    setSkipWith([]);
   };
   const toggleSel = (sid: string) => setSel((v) => (v ? (v.includes(sid) ? v.filter((i) => i !== sid) : [...v, sid]) : [sid]));
 
@@ -114,7 +125,10 @@ export default function ServiceScreen() {
   const rideMin = bike.rideStart && now > bike.rideStart ? Math.floor((now - bike.rideStart) / 60000) : 0;
 
   const row = ({ x, d }: (typeof withDue)[number], quick = false) => {
-    const parts = partsLink(x.key, model, bike.year);
+    const parts = partsLinks(x.key, model, bike.year);
+    const how = x.key ? HOWTO[x.key] : undefined;
+    const withItems = (DONE_WITH[x.key ?? ''] ?? []).map((k) => items.find((y) => y.key === k)).filter((y): y is Service => !!y);
+    const together = [x, ...withItems.filter((y) => !skipWith.includes(y.id))];
     const isOpen = open === x.id;
     const color = d.level === 'over' ? C.bad : d.level === 'soon' ? C.warn : C.good;
     // Visa det mått som tar slut först.
@@ -176,9 +190,52 @@ export default function ServiceScreen() {
               </>
             ) : null}
             <TextInput value={note} onChangeText={setNote} placeholder="Anteckning (valfritt), t.ex. Motul 10W-50, nytt filter" placeholderTextColor="#5c6370" style={ui.input} />
-            {parts ? <Btn small kind="ghost" title="🛒 Hitta delar på 24MX" onPress={() => Linking.openURL(parts)} /> : null}
-            <Pressable onPress={() => markDone([x], note)} style={({ pressed }) => ({ backgroundColor: C.good, borderRadius: 12, paddingVertical: 14, alignItems: 'center', opacity: pressed ? 0.7 : 1 })}>
-              <Text style={{ color: '#000', fontWeight: '800', fontSize: 17 }}>✓ Klart nu</Text>
+            {how ? (
+              <View style={{ gap: 8 }}>
+                <Btn small kind="ghost" title={howOpen ? 'Dölj arbetsgången' : '🔧 Så gör du'} onPress={() => setHowOpen(!howOpen)} />
+                {howOpen ? (
+                  <View style={{ gap: 6 }}>
+                    {how.steps.map((t, i) => (
+                      <View key={i} style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start' }}>
+                        <T bold size={14} color={C.accent} style={{ width: 22 }}>{i + 1}.</T>
+                        <T size={14} style={{ flex: 1 }}>{t}</T>
+                      </View>
+                    ))}
+                    <T dim size={12}>Momentvärden, spel och mått står i verkstadshandboken för din modell. Saknar du verktyg eller vana: låt en verkstad göra motorjobbet.</T>
+                  </View>
+                ) : null}
+                <View style={{ backgroundColor: '#11141a', borderRadius: 10, padding: 10, gap: 4 }}>
+                  <T bold size={14}>Att köpa</T>
+                  {how.buy.map((b) => <T key={b} size={13}>• {b}</T>)}
+                  <T dim size={12}>💰 {how.tip}</T>
+                </View>
+              </View>
+            ) : null}
+            {parts.length ? (
+              <View style={{ gap: 4 }}>
+                <T dim size={12}>🛒 Delar till {model.brand} {model.name.split(' / ')[0]} {bike.year}</T>
+                <Row wrap>
+                  {parts.map((p, i) => <Btn key={p.title} small kind={i === 0 ? undefined : 'ghost'} title={p.title} onPress={() => Linking.openURL(p.url)} />)}
+                </Row>
+              </View>
+            ) : null}
+            {withItems.length ? (
+              <View style={{ gap: 6 }}>
+                <T dim size={12}>Markeras samtidigt (toppen är ändå isär) – tryck för att ta bort:</T>
+                <Row wrap>
+                  {withItems.map((y) => {
+                    const on = !skipWith.includes(y.id);
+                    return (
+                      <Pressable key={y.id} onPress={() => setSkipWith((v) => (on ? [...v, y.id] : v.filter((i) => i !== y.id)))} style={{ minHeight: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1.5, borderColor: on ? C.good : C.line, justifyContent: 'center', backgroundColor: on ? 'rgba(60,207,122,0.12)' : 'transparent' }}>
+                        <T size={14} color={on ? C.good : C.dim}>{on ? '✓ ' : ''}{y.name}</T>
+                      </Pressable>
+                    );
+                  })}
+                </Row>
+              </View>
+            ) : null}
+            <Pressable onPress={() => markDone(together, note)} style={({ pressed }) => ({ backgroundColor: C.good, borderRadius: 12, paddingVertical: 14, alignItems: 'center', opacity: pressed ? 0.7 : 1 })}>
+              <Text style={{ color: '#000', fontWeight: '800', fontSize: 17 }}>✓ Klart nu{together.length > 1 ? ` (${together.length} jobb)` : ''}</Text>
             </Pressable>
             {x.intervalH && !x.once ? <T dim size={12} style={{ textAlign: 'center' }}>Nästa gång vid {h1(bike.hours + x.intervalH)} h</T> : null}
           </View>
@@ -286,7 +343,9 @@ export default function ServiceScreen() {
 
       <Card>
         <T dim size={12}>{tmpl.title}. Källa: {tmpl.source}</T>
-        <T dim size={12}>Tillverkarna skiljer inte på nybörjare och elit – intervallen gäller timmar oavsett nivå. Kör du mycket i sand, lera eller damm: luftfilter efter varje körning och olja oftare.</T>
+        <T dim size={12}>{hobby
+          ? `Du kör som ${state.rider.skill} (ändras på startsidan), så kolv, kamkedja och ventilspel har längre intervall än tillverkarens tävlingstider. Övriga intervall gäller som de är.`
+          : 'Tillverkarnas intervall gäller tävlingskörning med motorn på max.'} Kör du mycket i sand, lera eller damm: luftfilter efter varje körning och olja oftare.</T>
         <Row wrap>
           <Btn small kind="ghost" title={edit ? 'Klar med ändringar' : 'Anpassa intervall'} onPress={() => setEdit(!edit)} />
           <Btn small kind="ghost" title="+ Egen punkt" onPress={() => setAdding(!adding)} />
