@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Alert, Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { Btn, C, Card, Field, Row, Screen, T, num, str, s as ui } from '../../components/ui';
 import { findModel } from '../../data/bikes';
-import { DONE_WITH, HOWTO, isFrequent, isHobby, oilFor, partsLinks, serviceTemplate } from '../../data/service';
+import { DONE_WITH, HOWTO, isFrequent, isHobby, oilFor, partsLinks, serviceTemplate, videoLink } from '../../data/service';
 import { dist, dueOf, servicesFor, toKm, uid, upgradeServices, useStore, type Bike, type Service } from '../../store';
 import { askNotify, canNotify, downloadText, notifyAllowed, toCsv } from '../../logic/web';
 
@@ -127,6 +127,7 @@ export default function ServiceScreen() {
   const row = ({ x, d }: (typeof withDue)[number], quick = false) => {
     const parts = partsLinks(x.key, model, bike.year);
     const how = x.key ? HOWTO[x.key] : undefined;
+    const video = videoLink(x.key, model, bike.year, x.name);
     const withItems = (DONE_WITH[x.key ?? ''] ?? []).map((k) => items.find((y) => y.key === k)).filter((y): y is Service => !!y);
     const together = [x, ...withItems.filter((y) => !skipWith.includes(y.id))];
     const isOpen = open === x.id;
@@ -190,9 +191,13 @@ export default function ServiceScreen() {
               </>
             ) : null}
             <TextInput value={note} onChangeText={setNote} placeholder="Anteckning (valfritt), t.ex. Motul 10W-50, nytt filter" placeholderTextColor="#5c6370" style={ui.input} />
+            {video && !how ? <Btn small kind="ghost" title="▶ Se hur man gör (video)" onPress={() => Linking.openURL(video)} /> : null}
             {how ? (
               <View style={{ gap: 8 }}>
-                <Btn small kind="ghost" title={howOpen ? 'Dölj arbetsgången' : '🔧 Så gör du'} onPress={() => setHowOpen(!howOpen)} />
+                <Row wrap>
+                  <Btn small kind="ghost" title={howOpen ? 'Dölj arbetsgången' : '🔧 Så gör du'} onPress={() => setHowOpen(!howOpen)} />
+                  {video ? <Btn small kind="ghost" title="▶ Video" onPress={() => Linking.openURL(video)} /> : null}
+                </Row>
                 {howOpen ? (
                   <View style={{ gap: 6 }}>
                     {how.steps.map((t, i) => (

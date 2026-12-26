@@ -280,6 +280,33 @@ export function partsLinks(key: string | undefined, model: Model, year: number):
   ];
 }
 
+// Engelska sökord – där finns i särklass flest instruktionsfilmer.
+const VIDEO_TERMS: Record<string, string> = {
+  air: 'air filter cleaning',
+  chain: 'chain adjustment lubrication',
+  oil: 'oil change',
+  oilfilter: 'oil filter change',
+  gearoil: 'transmission oil change',
+  piston: 'piston replacement top end rebuild',
+  camchain: 'cam chain replacement',
+  valves: 'valve clearance check shim',
+  linkage: 'linkage bearing service',
+  fork: 'fork oil change',
+  shock: 'shock service',
+  steering: 'steering head bearing',
+  fuel: 'fuel filter replacement',
+  fluids: 'brake fluid bleed coolant change',
+  reeds: 'reed valve replacement',
+};
+
+/** YouTube-sökning efter instruktionsfilmer för jobbet på just den här modellen och årsmodellen. */
+export function videoLink(key: string | undefined, model: Model, year: number, name?: string): string | null {
+  const term = key?.startsWith('ktm-') ? 'full service' : key ? VIDEO_TERMS[key] : undefined;
+  const q = `${model.brand} ${model.name.split(' / ')[0]} ${year} ${term ?? name ?? ''}`.trim();
+  if (!term && !name) return null;
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+}
+
 /** Arbetsgång och inköpslista för motorjobben. */
 export type HowTo = { steps: string[]; buy: string[]; tip: string };
 
