@@ -42,7 +42,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "build:web": "node scripts/build-web.mjs",
-    "serve": "node scripts/serve.mjs"
+    "serve": "node scripts/serve.mjs",
+    "deploy": "node scripts/build-web.mjs && npx firebase-tools deploy --only hosting --project mxex-app-mb"
   },
   "private": true
 }
