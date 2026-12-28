@@ -11,7 +11,7 @@ import { ECUS, PRESETS, type Grid } from '../../data/ecu';
 import { pack, toLink } from '../../logic/share';
 import { uid, useActiveBike, useStore, type EngineMap } from '../../store';
 
-const zeros = (g: Grid) => Array.from({ length: g.rows }, () => Array(g.cols).fill(0));
+const zeros = (g: Grid): number[][] => Array.from({ length: g.rows }, () => Array(g.cols).fill(0));
 
 export default function MapEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -39,14 +39,18 @@ export default function MapEditor() {
   const grid = ecu.grid;
   const set = (p: Partial<EngineMap>) => setMap((m) => ({ ...m, ...p }));
 
-  const cells = layer === 'Bränsle' ? map.fuel : map.ign;
+  // Cyklar med två mapp-platser (Yamaha) har ett eget rutnät per plats.
+  const slotField = ecu.fields.find((f) => f.key === 'slot');
+  const slot2 = !!slotField && map.settings.slot === slotField.options[1];
+  const fuelKey = slot2 ? 'fuel2' : 'fuel', ignKey = slot2 ? 'ign2' : 'ign';
+  const cells = (layer === 'Bränsle' ? map[fuelKey] : map[ignKey]) ?? (grid ? zeros(grid) : undefined);
   const range = grid ? (layer === 'Bränsle' ? grid.fuelRange : grid.ignRange) : [0, 0];
   const bump = (d: number) => {
     if (!cells) return;
     const [r, c] = sel;
     const next = cells.map((row) => [...row]);
     next[r][c] = Math.max(range[0], Math.min(range[1], next[r][c] + d));
-    set(layer === 'Bränsle' ? { fuel: next } : { ign: next });
+    set(layer === 'Bränsle' ? { [fuelKey]: next } : { [ignKey]: next });
   };
 
   const save = () => {
@@ -89,9 +93,9 @@ export default function MapEditor() {
         <Field label="Namn" value={map.name} onChange={(v) => set({ name: v })} placeholder="t.ex. Sand Uddevalla" />
       </Card>
 
-      {ecu.fields.length > 0 ? (
+      {ecu.fields.some((f) => f.key !== 'slot') ? (
         <Card title="Inställningar">
-          {ecu.fields.map((f) => (
+          {ecu.fields.filter((f) => f.key !== 'slot').map((f) => (
             <View key={f.key} style={{ gap: 6 }}>
               {f.options.length ? (
                 <>
@@ -108,6 +112,12 @@ export default function MapEditor() {
 
       {grid && cells ? (
         <Card title="Karta">
+          {slotField ? (
+            <View style={{ gap: 6 }}>
+              <T dim size={13}>Mapp-plats – två helt separata mappar, byts med knappen på styret</T>
+              <Chips options={slotField.options} value={slot2 ? slotField.options[1] : slotField.options[0]} onChange={(v) => set({ settings: { ...map.settings, slot: v } })} />
+            </View>
+          ) : null}
           <Chips options={['Bränsle', 'Tändning'] as const} value={layer} onChange={setLayer} />
           <T dim size={12}>Rader = gasöppning, kolumner = varvtal – samma uppställning som i tillverkarens app. 0 = standard. {layer === 'Bränsle' ? `Enhet: ${grid.fuelUnit}` : `Enhet: ${grid.ignUnit}`}</T>
           <View style={{ gap: 4 }}>
@@ -140,7 +150,7 @@ export default function MapEditor() {
             <>
               <T dim size={13}>Utgångspunkter (MXEX egna förslag, inte tillverkarens):</T>
               <Row wrap>
-                {PRESETS.map((p) => <Btn key={p.name} small kind="ghost" title={p.name} onPress={() => set({ fuel: p.fuel.map((x) => [...x]), ign: p.ign.map((x) => [...x]), notes: map.notes || p.note })} />)}
+                {PRESETS.map((p) => <Btn key={p.name} small kind="ghost" title={p.name} onPress={() => set({ [fuelKey]: p.fuel.map((x) => [...x]), [ignKey]: p.ign.map((x) => [...x]), notes: map.notes || p.note })} />)}
               </Row>
             </>
           ) : null}

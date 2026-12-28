@@ -47,6 +47,9 @@ export type EngineMap = {
   model?: string; // t.ex. "Yamaha YZ450F 2024" för den som tar emot
   fuel?: number[][];
   ign?: number[][];
+  /** Mapp-plats 2 (cyklar med två mappar på styret). */
+  fuel2?: number[][];
+  ign2?: number[][];
   settings: Record<string, string>;
   notes: string;
   created: number;
@@ -168,12 +171,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     AsyncStorage.getItem(KEY)
       .then((raw) => {
-        if (raw) {
-          const saved = JSON.parse(raw);
+        const norm = (saved: State): State => {
           // Nivån "van" heter numera "avancerad".
-          if (saved.rider?.skill === 'van') saved.rider.skill = 'avancerad';
-          setState({ ...initial, ...saved, settings: { ...initial.settings, ...saved.settings }, deleted: saved.deleted ?? [], updatedAt: saved.updatedAt ?? 0 });
+          if ((saved.rider?.skill as string) === 'van') saved.rider.skill = 'avancerad';
+          return { ...initial, ...saved, settings: { ...initial.settings, ...saved.settings }, deleted: saved.deleted ?? [], updatedAt: saved.updatedAt ?? 0 };
+        };
+        let next = raw ? norm(JSON.parse(raw)) : null;
+        // Flytt från den gamla adressen: data som bara fanns i den webbläsaren kommer med i adressen (#import=…).
+        if (typeof window !== 'undefined' && window.location?.hash.startsWith('#import=')) {
+          try {
+            const moved = norm(JSON.parse(decodeURIComponent(window.location.hash.slice(8))));
+            next = next ? mergeStates(next, moved) : moved;
+          } catch {}
+          window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
         }
+        if (next) setState(next);
       })
       .finally(() => {
         loaded.current = true;

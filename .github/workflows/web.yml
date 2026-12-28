@@ -1,5 +1,5 @@
-# Publicerar webbversionen på GitHub Pages – funkar i alla mobilwebbläsare
-# (iPhone: Dela → "Lägg till på hemskärmen").
+# Appen ligger på Firebase (mxex-app-mb.web.app, `npm run deploy`).
+# GitHub Pages visar bara en flyttskylt som skickar vidare och tar med lokalt sparad data.
 name: Webbapp
 
 on:
@@ -20,16 +20,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Bygg webbappen
-        run: BASE=/${{ github.event.repository.name }} node scripts/build-web.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: flytt
       - id: deployment
         uses: actions/deploy-pages@v4

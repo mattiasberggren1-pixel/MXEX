@@ -13,13 +13,15 @@ type Packed = {
   m?: string;
   f?: number[][];
   i?: number[][];
+  f2?: number[][];
+  i2?: number[][];
   s: Record<string, string>;
   t?: string;
   a?: string;
 };
 
 export function pack(map: EngineMap): string {
-  const p: Packed = { v: 1, n: map.name, e: map.ecu, m: map.model, f: map.fuel, i: map.ign, s: map.settings, t: map.notes || undefined, a: map.author };
+  const p: Packed = { v: 1, n: map.name, e: map.ecu, m: map.model, f: map.fuel, i: map.ign, f2: map.fuel2, i2: map.ign2, s: map.settings, t: map.notes || undefined, a: map.author };
   return JSON.stringify(p);
 }
 
@@ -44,6 +46,8 @@ export function unpack(input: string): Omit<EngineMap, 'id' | 'created'> | null 
       model: p.m,
       fuel: okGrid(p.f) ? p.f : undefined,
       ign: okGrid(p.i) ? p.i : undefined,
+      fuel2: okGrid(p.f2) ? p.f2 : undefined,
+      ign2: okGrid(p.i2) ? p.i2 : undefined,
       settings: p.s && typeof p.s === 'object' ? p.s : {},
       notes: p.t ?? '',
       author: p.a,
