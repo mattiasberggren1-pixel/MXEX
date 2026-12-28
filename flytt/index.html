@@ -9,8 +9,6 @@
   try { const regs = await navigator.serviceWorker?.getRegistrations(); for (const r of regs || []) await r.unregister(); } catch (e) {}
   try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}
   let url = 'https://mxex-app-mb.web.app/';
-  const path = location.pathname.replace(/^\/MXEX\/?/, '');
-  if (path && path !== 'index.html' && path !== '404.html') url += path;
   try { const s = localStorage.getItem('mxex:v1'); if (s && JSON.parse(s).updatedAt) url += '#import=' + encodeURIComponent(s); } catch (e) {}
   document.getElementById('l').href = url;
   location.replace(url);
