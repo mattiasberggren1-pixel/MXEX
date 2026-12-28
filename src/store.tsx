@@ -113,6 +113,11 @@ export type State = {
 
 const KEY = 'mxex:v1';
 
+// Flytt från den gamla adressen: data som bara fanns i den webbläsaren kommer med i adressen (#import=…).
+// Läses direkt när appen startar, innan routern hinner skriva om adressen.
+const IMPORT_HASH = typeof window !== 'undefined' && window.location?.hash.startsWith('#import=') ? window.location.hash.slice(8) : null;
+if (IMPORT_HASH) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+
 const initial: State = {
   rider: { name: '', weightKg: 80, skill: 'motionär', discipline: 'motocross' },
   settings: { unit: 'km' },
@@ -177,13 +182,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return { ...initial, ...saved, settings: { ...initial.settings, ...saved.settings }, deleted: saved.deleted ?? [], updatedAt: saved.updatedAt ?? 0 };
         };
         let next = raw ? norm(JSON.parse(raw)) : null;
-        // Flytt från den gamla adressen: data som bara fanns i den webbläsaren kommer med i adressen (#import=…).
-        if (typeof window !== 'undefined' && window.location?.hash.startsWith('#import=')) {
+        if (IMPORT_HASH) {
           try {
-            const moved = norm(JSON.parse(decodeURIComponent(window.location.hash.slice(8))));
+            const moved = norm(JSON.parse(decodeURIComponent(IMPORT_HASH)));
             next = next ? mergeStates(next, moved) : moved;
           } catch {}
-          window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+          // Routern kan ha lagt tillbaka adressen – ta bort den långa #import igen.
+          const clean = () => { if (window.location.hash.startsWith('#import=')) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search); };
+          clean();
+          setTimeout(clean, 1500);
         }
         if (next) setState(next);
       })
