@@ -44,3 +44,4 @@ yarn-error.*
 /android
 /ios
 hall-vaken.log*
+firebase-debug.log
