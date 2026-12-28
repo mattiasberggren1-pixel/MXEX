@@ -93,23 +93,6 @@ export default function MapEditor() {
         <Field label="Namn" value={map.name} onChange={(v) => set({ name: v })} placeholder="t.ex. Sand Uddevalla" />
       </Card>
 
-      {ecu.fields.some((f) => f.key !== 'slot') ? (
-        <Card title="Inställningar">
-          {ecu.fields.filter((f) => f.key !== 'slot').map((f) => (
-            <View key={f.key} style={{ gap: 6 }}>
-              {f.options.length ? (
-                <>
-                  <T dim size={13}>{f.label}</T>
-                  <Chips options={f.options} value={map.settings[f.key]} onChange={(v) => set({ settings: { ...map.settings, [f.key]: v } })} />
-                </>
-              ) : (
-                <Field label={f.label} value={map.settings[f.key] ?? ''} onChange={(v) => set({ settings: { ...map.settings, [f.key]: v } })} />
-              )}
-            </View>
-          ))}
-        </Card>
-      ) : null}
-
       {grid && cells ? (
         <Card title="Karta">
           {slotField ? (
@@ -155,6 +138,23 @@ export default function MapEditor() {
             </>
           ) : null}
           <T dim size={12}>Ändra 1–2 steg i taget och provkör. Mer tändning ger mer kraft men kan ge spikning – lyssna på motorn.</T>
+        </Card>
+      ) : null}
+
+      {ecu.fields.some((f) => f.key !== 'slot') ? (
+        <Card title="Inställningar">
+          {ecu.fields.filter((f) => f.key !== 'slot').map((f) => (
+            <View key={f.key} style={{ gap: 6 }}>
+              {f.options.length ? (
+                <>
+                  <T dim size={13}>{f.label}</T>
+                  <Chips options={f.options} value={map.settings[f.key]} onChange={(v) => set({ settings: { ...map.settings, [f.key]: v } })} />
+                </>
+              ) : (
+                <Field label={f.label} value={map.settings[f.key] ?? ''} onChange={(v) => set({ settings: { ...map.settings, [f.key]: v } })} />
+              )}
+            </View>
+          ))}
         </Card>
       ) : null}
 

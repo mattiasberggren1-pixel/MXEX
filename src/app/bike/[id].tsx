@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Image, Platform, Pressable, View } from 'react-native';
-import { Btn, C, Card, Chips, Field, Row, Screen, Select, T, num, str } from '../../components/ui';
+import { Btn, C, Card, Chips, Field, Fold, Row, Screen, Select, T, num, str } from '../../components/ui';
 import { BRANDS, FORKS, OTHER, SHOCKS, findModel, genFor, modelsFor, yearsFor, type ForkId, type ShockId } from '../../data/bikes';
 import { dist, servicesFor, toKm, uid, useStore, type Bike } from '../../store';
 import { pickFile, shrinkPhoto } from '../../logic/web';
@@ -130,8 +130,7 @@ export default function EditBike() {
       </Card>
 
       {model && gen ? (
-        <Card title="Fjädring">
-          <T dim size={13}>Förifyllt utifrån modell och år – ändra om din cykel är ombyggd.</T>
+        <Fold id="bike-susp" title="Fjädring" summary={`${bike.fork ? FORKS[bike.fork]?.name : ''} · ${bike.shock ? SHOCKS[bike.shock] : ''} · förifyllt`}>
           <Select label="Gaffel" value={bike.fork} searchable={false} options={(Object.keys(FORKS) as ForkId[]).map((f) => ({ value: f, label: FORKS[f].name }))} onChange={(v) => set({ fork: v })} />
           <Select label="Stötdämpare" value={bike.shock} searchable={false} options={(Object.keys(SHOCKS) as ShockId[]).map((f) => ({ value: f, label: SHOCKS[f] }))} onChange={(v) => set({ shock: v })} />
           <T dim size={13}>Har du bytt fjädrar?</T>
@@ -145,11 +144,11 @@ export default function EditBike() {
             <Field label="Stötdämparfjäder (N/mm)" numeric value={str(bike.shockSpring)} onChange={(v) => set({ shockSpring: num(v) })} placeholder={gen.shockSpring ? str(gen.shockSpring) : 't.ex. 55'} />
           </Row>
           <T dim size={12}>Lämna tomt om du inte vet – då används typvärden för klassen. Fjäderhårdheten står ofta stämplad på fjädern (t.ex. 5.6 = 5,6 kg/mm ≈ 55 N/mm).</T>
-        </Card>
+        </Fold>
       ) : null}
 
       {model ? (
-        <Card title="Standardklick (från instruktionsboken)">
+        <Fold id="bike-clicks" title="Standardklick (valfritt)" summary="Från instruktionsboken – ger exakta klick på Fjädring">
           <T dim size={13}>Valfritt. Anges som klick UT från helt stängt (medurs i botten). Med detta visar appen exakta klick i stället för 2 klick hårdare.</T>
           <Btn small kind="ghost" title="Hur räknar man klick?" onPress={() => router.push('/standard')} />
           <Row>
@@ -161,7 +160,7 @@ export default function EditBike() {
             <Field label="Stöt HS-komp. (varv)" numeric value={str(stock.shockHsc)} onChange={(v) => setStock('shockHsc', v)} />
             <Field label="Stöt retur" numeric value={str(stock.shockReb)} onChange={(v) => setStock('shockReb', v)} />
           </Row>
-        </Card>
+        </Fold>
       ) : null}
 
       <Btn title="Spara" onPress={save} />

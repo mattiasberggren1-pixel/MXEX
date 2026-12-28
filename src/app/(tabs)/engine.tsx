@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
-import { Btn, C, Card, Row, Screen, T } from '../../components/ui';
+import { Btn, C, Card, Fold, Row, Screen, T } from '../../components/ui';
 import { findModel, genFor } from '../../data/bikes';
 import { ECUS } from '../../data/ecu';
 import { useActiveBike, useStore } from '../../store';
@@ -25,28 +25,28 @@ export default function Engine() {
 
   return (
     <Screen>
+      <Card title="Mina mappar" right={<Btn small kind="ghost" title="Importera" onPress={() => router.push('/import')} />}>
+        {model && bike ? <T dim size={13}>{model.brand} {model.name} {bike.year}{ecu ? ` · ${ecu.title}` : ''}</T> : null}
+        {maps.length === 0 ? <T dim>Inga sparade mappar än. Skapa en nedan eller importera från en kompis (QR-kod, länk eller fil).</T> : null}
+        {maps.map((m) => <MapRow key={m.id} id={m.id} name={m.name} sub={`${m.model ?? ''}${m.author ? ` · av ${m.author}` : ''}`} />)}
+        {others.length > 0 ? <T dim size={13}>Andra hojar</T> : null}
+        {others.map((m) => <MapRow key={m.id} id={m.id} name={m.name} sub={m.model ?? ''} />)}
+        {ecu && bike ? (
+          <Btn title={ecu.grid ? '+ Ny mapp' : '+ Spara inställning'} onPress={() => router.push({ pathname: '/map/[id]', params: { id: 'new' } })} />
+        ) : (
+          <T dim>Lägg till din hoj i Garaget så visas vad den kan mappas med.</T>
+        )}
+      </Card>
+
       {ecu && model && bike ? (
-        <Card title={ecu.title}>
-          <T dim size={13}>{model.brand} {model.name} {bike.year}</T>
+        <Fold id="engine-how" title="Så för du över mappen" summary={ecu.tool ?? ecu.summary}>
           {ecu.tool ? <T><T bold>Verktyg: </T>{ecu.tool}</T> : null}
           <T>{ecu.summary}</T>
           {ecu.steps.map((x, i) => <T key={i} dim size={14}>{i + 1}. {x}</T>)}
-          <Btn title={ecu.grid ? '+ Ny mapp' : '+ Spara inställning'} onPress={() => router.push({ pathname: '/map/[id]', params: { id: 'new' } })} />
-        </Card>
-      ) : (
-        <Card title="Ingen cykel vald">
-          <T dim>Lägg till din cykel i Garaget så visas vad den kan mappas med.</T>
-        </Card>
-      )}
+        </Fold>
+      ) : null}
 
-      <Card title="Mina mappar" right={<Btn small kind="ghost" title="Importera" onPress={() => router.push('/import')} />}>
-        {maps.length === 0 ? <T dim>Inga sparade mappar än. Skapa en ovan eller importera från en kompis (QR-kod/länk/fil).</T> : null}
-        {maps.map((m) => <MapRow key={m.id} id={m.id} name={m.name} sub={`${m.model ?? ''}${m.author ? ` · av ${m.author}` : ''}`} />)}
-        {others.length > 0 ? <T dim size={13}>Andra cyklar</T> : null}
-        {others.map((m) => <MapRow key={m.id} id={m.id} name={m.name} sub={m.model ?? ''} />)}
-      </Card>
-
-      <Card title="Tillverkarnas appar">
+      <Fold id="engine-apps" title="Tillverkarnas appar" summary="Yamaha, KTM/Husqvarna, Kawasaki, Suzuki, Honda, Stark">
         {APPS.map(([b, t]) => (
           <View key={b}>
             <T bold>{b}</T>
@@ -54,7 +54,7 @@ export default function Engine() {
           </View>
         ))}
         <T dim size={12}>MXEX kan inte skriva direkt till styrenheten – tillverkarnas protokoll och kartfiler är låsta/krypterade. Här skapar, sparar och delar du mappar, och för sedan över värdena i tillverkarens app (det tar under en minut).</T>
-      </Card>
+      </Fold>
     </Screen>
   );
 }

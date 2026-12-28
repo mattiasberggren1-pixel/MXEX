@@ -2,7 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { Alert, Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
-import { Btn, C, Card, Field, Row, Screen, T, num, str, s as ui } from '../../components/ui';
+import { Btn, C, Card, Field, Fold, Row, Screen, T, num, str, s as ui } from '../../components/ui';
 import { findModel } from '../../data/bikes';
 import { DONE_WITH, HOWTO, isFrequent, isHobby, oilFor, partsLinks, serviceTemplate, videoLink } from '../../data/service';
 import { dist, dueOf, servicesFor, toKm, uid, upgradeServices, useStore, type Bike, type Service } from '../../store';
@@ -272,7 +272,7 @@ export default function ServiceScreen() {
             <Text style={{ color: '#000', fontWeight: '800', fontSize: 17 }}>▶ Starta körning</Text>
           </Pressable>
         )}
-        <T dim size={12}>Tryck Starta när du kör ut och Stoppa när du är klar – tiden läggs på motortimmarna även om du stänger appen under tiden.</T>
+        <T dim size={12}>Tiden räknas även om du stänger appen.</T>
         {km != null ? (
           <Row>
             <View style={{ flex: 1 }}>
@@ -346,7 +346,7 @@ export default function ServiceScreen() {
         ))}
       </Card>
 
-      <Card>
+      <Fold id="svc-more" title="Schema & påminnelser" summary={`Anpassa intervall, egna punkter${canNotify() ? ', påminnelser' : ''}`}>
         <T dim size={12}>{tmpl.title}. Källa: {tmpl.source}</T>
         <T dim size={12}>{hobby
           ? `Du kör som ${state.rider.skill} (ändras på startsidan), så kolv, kamkedja och ventilspel har längre intervall än tillverkarens tävlingstider. Övriga intervall gäller som de är.`
@@ -368,23 +368,23 @@ export default function ServiceScreen() {
             <Btn title="Lägg till" onPress={addOwn} />
           </View>
         ) : null}
-      </Card>
 
-      <Card title="Hämta intervall">
+        <T bold size={15}>Hämta intervall</T>
         <Btn kind="ghost" title="📄 Läs in från instruktionsboken (PDF)" onPress={() => router.push(`/service/pdf?id=${bike.id}`)} />
         <Btn kind="ghost" title="👥 Scheman från andra med samma hoj" onPress={() => router.push(`/service/shared?id=${bike.id}`)} />
-      </Card>
 
       {canNotify() ? (
-        <Card title="Påminnelser">
+        <>
+          <T bold size={15}>Påminnelser</T>
           <T dim size={13}>MXEX visar en avisering (högst en per dag) när något behöver service eller när timmarna inte uppdaterats på två veckor. Den kommer när appen öppnas eller ligger i bakgrunden – en webbapp kan inte väcka telefonen helt på egen hand.</T>
           {state.settings.notify && notifyAllowed() ? (
             <Btn kind="ghost" title="🔔 På – stäng av" onPress={() => setNotify(false)} />
           ) : (
             <Btn title="🔔 Slå på påminnelser" onPress={() => setNotify(true)} />
           )}
-        </Card>
+        </>
       ) : null}
+      </Fold>
     </Screen>
   );
 }

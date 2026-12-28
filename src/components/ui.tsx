@@ -19,9 +19,30 @@ export const C = {
 
 export function Screen({ children }: { children: ReactNode }) {
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} keyboardShouldPersistTaps="handled">
+    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12, width: '100%', maxWidth: 720, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
       {children}
     </ScrollView>
+  );
+}
+
+/** Hopfällbar sektion – rubrik och en kort sammanfattning när den är stängd. Kommer ihåg läget. */
+export function Fold({ id, title, summary, children, defaultOpen = false }: { id: string; title: string; summary?: string; children: ReactNode; defaultOpen?: boolean }) {
+  const key = `mxex:fold:${id}`;
+  const [open, setOpen] = useState<boolean>(() => {
+    try { const v = globalThis.localStorage?.getItem(key); return v == null ? defaultOpen : v === '1'; } catch { return defaultOpen; }
+  });
+  const toggle = () => setOpen((o) => { try { globalThis.localStorage?.setItem(key, o ? '0' : '1'); } catch {} return !o; });
+  return (
+    <View style={s.card}>
+      <Pressable onPress={toggle} accessibilityRole="button" accessibilityState={{ expanded: open }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, opacity: pressed ? 0.7 : 1 })}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={s.cardTitle}>{title}</Text>
+          {!open && summary ? <Text style={{ color: C.dim, fontSize: 14 }}>{summary}</Text> : null}
+        </View>
+        <Text style={{ color: C.dim, fontSize: 22, transform: [{ rotate: open ? '90deg' : '0deg' }] }}>›</Text>
+      </Pressable>
+      {open ? children : null}
+    </View>
   );
 }
 
